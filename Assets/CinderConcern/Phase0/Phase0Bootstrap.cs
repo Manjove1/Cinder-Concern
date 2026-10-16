@@ -1,0 +1,123 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace CinderConcern.Phase0
+{
+    public sealed class Phase0Bootstrap : MonoBehaviour
+    {
+        static readonly string[] ChassisOrder = { "Driftwork", "Anvil", "Sparrow" };
+
+        void Awake()
+        {
+            ChassisData[] roster = Order(Resources.LoadAll<ChassisData>("Chassis"));
+            if (roster.Length == 0)
+            {
+                Debug.LogError("Phase 0: no chassis assets in Resources/Chassis.");
+                return;
+            }
+
+            var failures = MechFeelSelfTest.Run(roster[0]);
+            for (int i = 0; i < failures.Count; i++)
+                Debug.LogError("Phase 0 self-test: " + failures[i]);
+            if (failures.Count == 0)
+                Debug.Log("Phase 0 self-test passed (" + roster[0].DisplayName + " conversion included).");
+
+            var actions = Resources.Load<InputActionAsset>("MechControls");
+            if (actions == null)
+            {
+                Debug.LogError("Phase 0: Resources/MechControls input asset is missing.");
+                return;
+            }
+
+            BuildArena();
+            BuildMech(roster, new MechInput(actions));
+            var hud = gameObject.AddComponent<Phase0Hud>();
+            hud.Initialize(FindAnyObjectByType<MechController>());
+        }
+
+        static ChassisData[] Order(ChassisData[] loaded)
+        {
+            var ordered = new List<ChassisData>();
+            for (int i = 0; i < ChassisOrder.Length; i++)
+            {
+                for (int j = 0; j < loaded.Length; j++)
+                {
+                    if (loaded[j] != null && loaded[j].ChassisID == ChassisOrder[i])
+                        ordered.Add(loaded[j]);
+                }
+            }
+
+            return ordered.ToArray();
+        }
+
+        static void BuildArena()
+        {
+            Greybox.Cube("Floor", new Vector3(0f, -0.5f, 0f), new Vector3(64f, 1f, 64f), new Color(0.22f, 0.23f, 0.25f));
+            Greybox.Cube("Wall North", new Vector3(0f, 2f, 30f), new Vector3(64f, 4f, 1f), new Color(0.35f, 0.36f, 0.38f));
+            Greybox.Cube("Wall South", new Vector3(0f, 2f, -18f), new Vector3(64f, 4f, 1f), new Color(0.35f, 0.36f, 0.38f));
+            Greybox.Cube("Wall East", new Vector3(30f, 2f, 6f), new Vector3(1f, 4f, 50f), new Color(0.35f, 0.36f, 0.38f));
+            Greybox.Cube("Wall West", new Vector3(-30f, 2f, 6f), new Vector3(1f, 4f, 50f), new Color(0.35f, 0.36f, 0.38f));
+            Greybox.Cube("Pillar", new Vector3(4.5f, 2.5f, 2f), new Vector3(2f, 5f, 2f), new Color(0.45f, 0.46f, 0.48f));
+
+            GameObject dummy = Greybox.Cube("Target Dummy", new Vector3(0f, 1.2f, 16f), new Vector3(1.2f, 2.4f, 1.2f), new Color(0.75f, 0.18f, 0.16f));
+            dummy.AddComponent<TargetDummy>();
+        }
+
+        static void BuildMech(ChassisData[] roster, MechInput input)
+        {
+            var root = new GameObject("Mech");
+            root.layer = 2;
+            root.transform.position = Vector3.zero;
+
+            var controller = root.AddComponent<CharacterController>();
+            controller.height = 2.2f;
+            controller.radius = 0.55f;
+            controller.center = new Vector3(0f, 1.1f, 0f);
+            controller.stepOffset = 0.3f;
+
+            GameObject legs = Greybox.Cube("Legs", Vector3.zero, new Vector3(1.3f, 0.7f, 1.7f), new Color(0.28f, 0.32f, 0.38f));
+            legs.layer = 2;
+            Destroy(legs.GetComponent<Collider>());
+            legs.transform.SetParent(root.transform, false);
+            legs.transform.localPosition = new Vector3(0f, 0.55f, 0f);
+
+            var torso = new GameObject("Torso").transform;
+            torso.SetParent(root.transform, false);
+            torso.localPosition = new Vector3(0f, 1.35f, 0f);
+            GameObject torsoMesh = Greybox.Cube("Torso Mesh", Vector3.zero, new Vector3(1.15f, 0.75f, 1.15f), new Color(0.55f, 0.58f, 0.62f));
+            torsoMesh.layer = 2;
+            Destroy(torsoMesh.GetComponent<Collider>());
+            torsoMesh.transform.SetParent(torso, false);
+
+            var muzzle = new GameObject("Muzzle").transform;
+            muzzle.SetParent(torso, false);
+            muzzle.localPosition = new Vector3(0f, 0f, 0.7f);
+            GameObject muzzleTip = Greybox.Cube("Muzzle Tip", Vector3.zero, new Vector3(0.12f, 0.12f, 0.4f), new Color(0.9f, 0.75f, 0.2f));
+            muzzleTip.layer = 2;
+            Destroy(muzzleTip.GetComponent<Collider>());
+            muzzleTip.transform.SetParent(muzzle, false);
+            muzzleTip.transform.localPosition = new Vector3(0f, 0f, 0.2f);
+
+            Camera camera = Camera.main;
+            if (camera == null)
+            {
+                var cameraObject = new GameObject("Main Camera");
+                camera = cameraObject.AddComponent<Camera>();
+                cameraObject.tag = "MainCamera";
+                cameraObject.AddComponent<AudioListener>();
+            }
+
+            var rig = camera.GetComponent<AimCameraRig>();
+            if (rig == null)
+                rig = camera.gameObject.AddComponent<AimCameraRig>();
+            rig.SetFocus(root.transform);
+
+            var mech = root.AddComponent<MechController>();
+            mech.Initialize(roster[0], roster, input, torso, muzzle, rig);
+
+            var gun = root.AddComponent<PlaceholderGun>();
+            gun.Initialize(input, muzzle);
+        }
+    }
+}

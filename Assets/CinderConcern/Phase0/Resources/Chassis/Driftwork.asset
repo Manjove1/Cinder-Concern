@@ -1,0 +1,33 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 155dff1ed4017bd4290e8438ec0aee1a, type: 3}
+  m_Name: Driftwork
+  m_EditorClassIdentifier: 
+  DisplayName: Driftwork
+  ChassisID: Driftwork
+  MaxSpeed: 800
+  Acceleration: 1500
+  LegTurnRate: 90
+  CorrectiveStrength: 0.85
+  AlignmentThreshold: 12
+  MomentumRetention: 0.62
+  LowSpeedPivotAssist: 1.35
+  TorsoTurnRate: 140
+  JumpJetFuelDuration: 3
+  JumpJetRefillTime: 5
+  JumpJetSpoolUpTime: 0.3
+  JumpJetVerticalThrust: 2400
+  JumpJetLateralThrust: 1500
+  JumpJetHoverCeiling: 500
+  JumpJetCeilingFadeBand: 120
+  JumpJetAirControlStrength: 0.35
+  HardpointCount: 3

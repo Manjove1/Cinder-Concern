@@ -1,0 +1,33 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 155dff1ed4017bd4290e8438ec0aee1a, type: 3}
+  m_Name: Sparrow
+  m_EditorClassIdentifier: 
+  DisplayName: Sparrow
+  ChassisID: Sparrow
+  MaxSpeed: 1050
+  Acceleration: 2000
+  LegTurnRate: 130
+  CorrectiveStrength: 0.5
+  AlignmentThreshold: 8
+  MomentumRetention: 0.4
+  LowSpeedPivotAssist: 1.8
+  TorsoTurnRate: 230
+  JumpJetFuelDuration: 4.5
+  JumpJetRefillTime: 3.5
+  JumpJetSpoolUpTime: 0.15
+  JumpJetVerticalThrust: 2800
+  JumpJetLateralThrust: 1800
+  JumpJetHoverCeiling: 680
+  JumpJetCeilingFadeBand: 120
+  JumpJetAirControlStrength: 0.55
+  HardpointCount: 2
