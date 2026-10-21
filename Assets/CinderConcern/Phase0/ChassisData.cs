@@ -25,6 +25,8 @@ namespace CinderConcern.Phase0
         public float AlignmentThreshold = 12f;
         [Range(0f, 1f)]
         public float MomentumRetention = 0.62f;
+        [Tooltip("uu/s². How fast planar speed moves toward the retention floor. 100 uu/s² = 1 m/s².")]
+        public float MomentumBleedRate = 1200f;
         [Tooltip("Turn-rate multiplier while moving slower than a quarter of MaxSpeed.")]
         public float LowSpeedPivotAssist = 1.35f;
 
@@ -38,8 +40,6 @@ namespace CinderConcern.Phase0
         public float JumpJetVerticalThrust = 2400f;
         public float JumpJetLateralThrust = 1500f;
         public float JumpJetHoverCeiling = 500f;
-        [Tooltip("Legacy. Not a climb limiter. Ceiling speed is a gravity braking curve; this value does not reduce thrust.")]
-        public float JumpJetCeilingFadeBand = 100f;
         [Range(0f, 1f)]
         public float JumpJetAirControlStrength = 0.35f;
 
@@ -56,6 +56,7 @@ namespace CinderConcern.Phase0
                 CorrectiveStrength = CorrectiveStrength,
                 AlignmentThreshold = AlignmentThreshold,
                 MomentumRetention = MomentumRetention,
+                MomentumBleedRate = MomentumBleedRate * UnrealUnitToMeters,
                 LowSpeedPivotAssist = LowSpeedPivotAssist,
                 TorsoTurnRate = TorsoTurnRate,
                 FuelDuration = JumpJetFuelDuration,
@@ -64,7 +65,6 @@ namespace CinderConcern.Phase0
                 VerticalThrust = JumpJetVerticalThrust * UnrealUnitToMeters,
                 LateralThrust = JumpJetLateralThrust * UnrealUnitToMeters,
                 HoverCeiling = JumpJetHoverCeiling * UnrealUnitToMeters,
-                CeilingFadeBand = JumpJetCeilingFadeBand * UnrealUnitToMeters,
                 AirControlStrength = JumpJetAirControlStrength,
             };
         }
@@ -80,6 +80,7 @@ namespace CinderConcern.Phase0
         public float CorrectiveStrength;
         public float AlignmentThreshold;
         public float MomentumRetention;
+        public float MomentumBleedRate;
         public float LowSpeedPivotAssist;
         public float TorsoTurnRate;
         public float FuelDuration;
@@ -88,7 +89,6 @@ namespace CinderConcern.Phase0
         public float VerticalThrust;
         public float LateralThrust;
         public float HoverCeiling;
-        public float CeilingFadeBand;
         public float AirControlStrength;
     }
 }

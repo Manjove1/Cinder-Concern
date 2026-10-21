@@ -6,7 +6,7 @@ namespace CinderConcern.Phase0
 {
     public static class MechFeelSelfTest
     {
-        public static List<string> Run(ChassisData driftwork)
+        public static List<string> Run(IList<ChassisData> roster)
         {
             var failures = new List<string>();
             CheckBasis(failures);
@@ -17,12 +17,40 @@ namespace CinderConcern.Phase0
             CheckTorsoLeadsLegs(failures);
             CheckFallThenClimb(failures);
             CheckHoverCeiling(failures);
-            CheckGravityCeiling(failures);
+            CheckLandingSettle(failures);
             CheckFuel(failures);
             CheckOverdriveTightensCircle(failures);
-            if (driftwork != null)
-                CheckAssetConversion(failures, driftwork);
+
+            ChassisData driftwork = FindChassis(roster, "Driftwork");
+            ChassisData anvil = FindChassis(roster, "Anvil");
+            ChassisData sparrow = FindChassis(roster, "Sparrow");
+            if (ReferenceEquals(driftwork, null) || ReferenceEquals(anvil, null) || ReferenceEquals(sparrow, null))
+            {
+                failures.Add("self-test requires the Driftwork, Anvil, and Sparrow assets");
+                return failures;
+            }
+
+            CheckGravityCeiling(failures, driftwork, anvil, sparrow);
+            CheckAssetConversion(failures, driftwork);
+            CheckAssetConversion(failures, anvil);
+            CheckAssetConversion(failures, sparrow);
+            CheckTurnBleed(failures, driftwork, anvil, sparrow);
             return failures;
+        }
+
+        static ChassisData FindChassis(IList<ChassisData> roster, string chassisId)
+        {
+            if (roster == null)
+                return null;
+
+            for (int i = 0; i < roster.Count; i++)
+            {
+                // UnityEngine.Object's == reports an asset with no native instance as null.
+                if (!ReferenceEquals(roster[i], null) && roster[i].ChassisID == chassisId)
+                    return roster[i];
+            }
+
+            return null;
         }
 
         static void CheckBasis(List<string> failures)
@@ -134,7 +162,7 @@ namespace CinderConcern.Phase0
                 failures.Add("hover ceiling should kill climb, vy " + pose.VerticalVelocity.ToString("0.00"));
         }
 
-        static void CheckGravityCeiling(List<string> failures)
+        static void CheckGravityCeiling(List<string> failures, ChassisData driftwork, ChassisData anvilData, ChassisData sparrowData)
         {
             float oneMeter = MechMotor.CeilingBrakeSpeed(4f, 5f);
             float expected = Mathf.Sqrt(2f * MechMotor.Gravity * 1f);
@@ -143,27 +171,32 @@ namespace CinderConcern.Phase0
             if (MechMotor.CeilingBrakeSpeed(5f, 5f) > 0.001f)
                 failures.Add("brake speed at the ceiling should be 0");
 
-            var grounded = Climb(24f, 5f, 0.3f, 3f, 1f / 60f, 0.2f);
+            ChassisTuning driftTuning = driftwork.ToTuning();
+            ChassisTuning anvilTuning = anvilData.ToTuning();
+            ChassisTuning sparrowTuning = sparrowData.ToTuning();
+
+            var grounded = Climb(driftTuning, 1f / 60f, 0.2f);
             if (grounded.MinVy < -0.001f)
                 failures.Add("grounded jets sank, min vy " + grounded.MinVy.ToString("0.00"));
 
-            ClimbResult drift = Climb(24f, 5f, 0.3f, 3f, 1f / 60f, 3f);
-            ClimbResult anvil = Climb(19f, 3.8f, 0.55f, 2f, 1f / 60f, 2f);
-            ClimbResult sparrow = Climb(28f, 6.8f, 0.15f, 4.5f, 1f / 60f, 4.5f);
-            ClimbResult driftSlow = Climb(24f, 5f, 0.3f, 3f, 0.05f, 3f);
+            ClimbResult drift = Climb(driftTuning, 1f / 60f, driftTuning.FuelDuration);
+            ClimbResult anvil = Climb(anvilTuning, 1f / 60f, anvilTuning.FuelDuration);
+            ClimbResult sparrow = Climb(sparrowTuning, 1f / 60f, sparrowTuning.FuelDuration);
+            ClimbResult driftSlow = Climb(driftTuning, 0.05f, driftTuning.FuelDuration);
 
-            if (drift.Liftoff < 0f || drift.Liftoff > 0.45f)
-                failures.Add("Driftwork liftoff should be near 0.3s, got " + drift.Liftoff.ToString("0.00"));
+            if (drift.Liftoff < 0f || drift.Liftoff > driftTuning.SpoolUpTime + 0.2f)
+                failures.Add("Driftwork liftoff should track spool " + driftTuning.SpoolUpTime.ToString("0.00")
+                    + "s, got " + drift.Liftoff.ToString("0.00"));
             if (drift.PeakVy < 5f)
                 failures.Add("Driftwork peak climb should be a rocket, got " + drift.PeakVy.ToString("0.00"));
             if (!(sparrow.PeakVy > drift.PeakVy && drift.PeakVy > anvil.PeakVy))
                 failures.Add("climb authority should be Sparrow > Driftwork > Anvil, got "
                     + sparrow.PeakVy.ToString("0.00") + " / " + drift.PeakVy.ToString("0.00") + " / " + anvil.PeakVy.ToString("0.00"));
 
-            CheckHold(failures, "Driftwork", drift);
-            CheckHold(failures, "Driftwork 20fps", driftSlow);
-            CheckHold(failures, "Anvil", anvil);
-            CheckHold(failures, "Sparrow", sparrow);
+            CheckHold(failures, driftwork.ChassisID, drift);
+            CheckHold(failures, driftwork.ChassisID + " 20fps", driftSlow);
+            CheckHold(failures, anvilData.ChassisID, anvil);
+            CheckHold(failures, sparrowData.ChassisID, sparrow);
         }
 
         struct ClimbResult
@@ -187,13 +220,10 @@ namespace CinderConcern.Phase0
                 failures.Add(name + " backstop zeroed a large climb, vy " + climb.VyAtClamp.ToString("0.00"));
         }
 
-        static ClimbResult Climb(float thrust, float ceiling, float spool, float fuel, float dt, float seconds)
+        static ClimbResult Climb(ChassisTuning tuning, float dt, float seconds)
         {
-            var tuning = Baseline();
-            tuning.VerticalThrust = thrust;
-            tuning.HoverCeiling = ceiling;
-            tuning.SpoolUpTime = spool;
-            tuning.FuelDuration = fuel;
+            float ceiling = tuning.HoverCeiling;
+            float fuel = tuning.FuelDuration;
             MechPose pose = new MechPose { Fuel = fuel };
             float height = 0f;
             var result = new ClimbResult { Liftoff = -1f, MinVy = 0f, Ceiling = ceiling };
@@ -227,6 +257,24 @@ namespace CinderConcern.Phase0
             }
 
             return result;
+        }
+
+        static void CheckLandingSettle(List<string> failures)
+        {
+            var tuning = Baseline();
+            MechPose impact = FullFuel(tuning);
+            impact.VerticalVelocity = -11.6f;
+            MechMotor.Step(ref impact, tuning, OverdriveModifiers.Identity, 1f / 60f, Vector2.zero, 0f, 0f, false, true, 0f);
+            if (impact.VerticalVelocity <= -11.6f)
+                failures.Add("landing should ease impact speed, vy " + impact.VerticalVelocity.ToString("0.00"));
+            if (Mathf.Abs(impact.VerticalVelocity - MechMotor.LandingRestVelocity) < 0.05f)
+                failures.Add("landing settle assigned rest speed in one frame, vy " + impact.VerticalVelocity.ToString("0.00"));
+
+            MechPose settled = FullFuel(tuning);
+            settled.VerticalVelocity = -11.6f;
+            settled = Sim(settled, tuning, OverdriveModifiers.Identity, 0.6f, Vector2.zero, 0f, 0f, false, true, 0f);
+            if (Mathf.Abs(settled.VerticalVelocity - MechMotor.LandingRestVelocity) > 0.05f)
+                failures.Add("landing should settle near rest speed, vy " + settled.VerticalVelocity.ToString("0.00"));
         }
 
         static void CheckFuel(List<string> failures)
@@ -263,15 +311,134 @@ namespace CinderConcern.Phase0
                 failures.Add("overdrive should tighten the circle, yaw " + boosted.LegYaw.ToString("0.0") + " vs " + normal.LegYaw.ToString("0.0"));
         }
 
+        struct BleedResult
+        {
+            public float MaxSpeed;
+            public float MinSpeed;
+            public float Drop;
+            public float Retention;
+            public float BiggestFrameDrop;
+        }
+
+        static void CheckTurnBleed(List<string> failures, ChassisData driftwork, ChassisData anvilData, ChassisData sparrowData)
+        {
+            BleedResult drift = MeasureReversal(driftwork.ToTuning());
+            BleedResult anvil = MeasureReversal(anvilData.ToTuning());
+            BleedResult sparrow = MeasureReversal(sparrowData.ToTuning());
+            RequireDip(failures, driftwork.ChassisID, drift);
+            RequireDip(failures, anvilData.ChassisID, anvil);
+            RequireDip(failures, sparrowData.ChassisID, sparrow);
+            RequireSpread(failures, driftwork.ChassisID, drift);
+            RequireSpread(failures, anvilData.ChassisID, anvil);
+            RequireSpread(failures, sparrowData.ChassisID, sparrow);
+
+            if (!(anvil.Drop > sparrow.Drop))
+                failures.Add("Anvil should bleed more speed than Sparrow on a 180, drops "
+                    + anvil.Drop.ToString("0.00") + " vs " + sparrow.Drop.ToString("0.00"));
+
+            if (!(anvil.Retention < drift.Retention && drift.Retention < sparrow.Retention))
+            {
+                failures.Add("shipped retention should be Anvil < Driftwork < Sparrow so heavy bleeds most, got "
+                    + anvil.Retention.ToString("0.00") + " / " + drift.Retention.ToString("0.00") + " / " + sparrow.Retention.ToString("0.00"));
+                return;
+            }
+
+            if (!(anvil.Drop > drift.Drop && drift.Drop > sparrow.Drop))
+                failures.Add("lower MomentumRetention should bleed more, drops Anvil/Driftwork/Sparrow "
+                    + anvil.Drop.ToString("0.00") + " / " + drift.Drop.ToString("0.00") + " / " + sparrow.Drop.ToString("0.00"));
+
+            ExpectRetentionDrop(failures, anvilData.ChassisID, anvil);
+            ExpectRetentionDrop(failures, driftwork.ChassisID, drift);
+            ExpectRetentionDrop(failures, sparrowData.ChassisID, sparrow);
+        }
+
+        static void RequireDip(List<string> failures, string name, BleedResult bleed)
+        {
+            if (!(bleed.MinSpeed < bleed.MaxSpeed - 0.05f))
+                failures.Add(name + " 180 should drop below MaxSpeed " + bleed.MaxSpeed.ToString("0.00")
+                    + ", min " + bleed.MinSpeed.ToString("0.00"));
+        }
+
+        static void RequireSpread(List<string> failures, string name, BleedResult bleed)
+        {
+            // 15 m/s² is 0.25 m/s at 60 Hz. Float division lands a hair over the literal.
+            if (bleed.BiggestFrameDrop > 0.25f + 0.001f)
+                failures.Add(name + " 180 bled " + bleed.BiggestFrameDrop.ToString("0.00")
+                    + " m/s in one 60 Hz frame; the retention floor must be approached, not clamped");
+        }
+
+        static void ExpectRetentionDrop(List<string> failures, string name, BleedResult bleed)
+        {
+            float expected = bleed.MaxSpeed * (1f - Mathf.Clamp01(bleed.Retention));
+            if (Mathf.Abs(bleed.Drop - expected) > 0.08f)
+                failures.Add(name + " turn drop should follow MomentumRetention " + bleed.Retention.ToString("0.00")
+                    + ", expected " + expected.ToString("0.00") + " got " + bleed.Drop.ToString("0.00"));
+        }
+
+        static BleedResult MeasureReversal(ChassisTuning tuning)
+        {
+            MechPose pose = new MechPose { Fuel = tuning.FuelDuration };
+            OverdriveModifiers id = OverdriveModifiers.Identity;
+            const float dt = 1f / 60f;
+            for (int i = 0; i < 240; i++)
+                MechMotor.Step(ref pose, tuning, id, dt, new Vector2(1f, 0f), 0f, 0f, false, true, 0f);
+
+            float prev = pose.PlanarVelocity.magnitude;
+            float min = prev;
+            float biggest = 0f;
+            for (int i = 0; i < 180; i++)
+            {
+                MechMotor.Step(ref pose, tuning, id, dt, new Vector2(-1f, 0f), 0f, 0f, false, true, 0f);
+                float speed = pose.PlanarVelocity.magnitude;
+                float frameDrop = prev - speed;
+                if (frameDrop > biggest)
+                    biggest = frameDrop;
+                if (speed < min)
+                    min = speed;
+                prev = speed;
+            }
+
+            return new BleedResult
+            {
+                MaxSpeed = tuning.MaxSpeed,
+                MinSpeed = min,
+                Drop = tuning.MaxSpeed - min,
+                Retention = tuning.MomentumRetention,
+                BiggestFrameDrop = biggest,
+            };
+        }
+
         static void CheckAssetConversion(List<string> failures, ChassisData data)
         {
             ChassisTuning tuning = data.ToTuning();
-            if (Mathf.Abs(tuning.MaxSpeed - data.MaxSpeed * ChassisData.UnrealUnitToMeters) > 0.0001f)
-                failures.Add("MaxSpeed was not converted from uu to meters");
-            if (Mathf.Abs(tuning.HoverCeiling - data.JumpJetHoverCeiling * ChassisData.UnrealUnitToMeters) > 0.0001f)
-                failures.Add("hover ceiling was not converted from uu to meters");
-            if (Mathf.Abs(tuning.LegTurnRate - data.LegTurnRate) > 0.0001f)
-                failures.Add("leg turn rate should stay in degrees");
+            string id = data.ChassisID;
+            ExpectMeters(failures, id, "MaxSpeed", tuning.MaxSpeed, data.MaxSpeed);
+            ExpectMeters(failures, id, "Acceleration", tuning.Acceleration, data.Acceleration);
+            ExpectSame(failures, id, "LegTurnRate", tuning.LegTurnRate, data.LegTurnRate);
+            ExpectSame(failures, id, "CorrectiveStrength", tuning.CorrectiveStrength, data.CorrectiveStrength);
+            ExpectSame(failures, id, "AlignmentThreshold", tuning.AlignmentThreshold, data.AlignmentThreshold);
+            ExpectSame(failures, id, "MomentumRetention", tuning.MomentumRetention, data.MomentumRetention);
+            ExpectMeters(failures, id, "MomentumBleedRate", tuning.MomentumBleedRate, data.MomentumBleedRate);
+            ExpectSame(failures, id, "LowSpeedPivotAssist", tuning.LowSpeedPivotAssist, data.LowSpeedPivotAssist);
+            ExpectSame(failures, id, "TorsoTurnRate", tuning.TorsoTurnRate, data.TorsoTurnRate);
+            ExpectSame(failures, id, "JumpJetFuelDuration", tuning.FuelDuration, data.JumpJetFuelDuration);
+            ExpectSame(failures, id, "JumpJetRefillTime", tuning.RefillTime, data.JumpJetRefillTime);
+            ExpectSame(failures, id, "JumpJetSpoolUpTime", tuning.SpoolUpTime, data.JumpJetSpoolUpTime);
+            ExpectMeters(failures, id, "JumpJetVerticalThrust", tuning.VerticalThrust, data.JumpJetVerticalThrust);
+            ExpectMeters(failures, id, "JumpJetLateralThrust", tuning.LateralThrust, data.JumpJetLateralThrust);
+            ExpectMeters(failures, id, "JumpJetHoverCeiling", tuning.HoverCeiling, data.JumpJetHoverCeiling);
+            ExpectSame(failures, id, "JumpJetAirControlStrength", tuning.AirControlStrength, data.JumpJetAirControlStrength);
+        }
+
+        static void ExpectMeters(List<string> failures, string chassis, string field, float actual, float authoredUu)
+        {
+            ExpectSame(failures, chassis, field, actual, authoredUu * ChassisData.UnrealUnitToMeters);
+        }
+
+        static void ExpectSame(List<string> failures, string chassis, string field, float actual, float expected)
+        {
+            if (Mathf.Abs(actual - expected) > 0.0001f)
+                failures.Add(chassis + " " + field + " expected " + expected.ToString("0.###") + " got " + actual.ToString("0.###"));
         }
 
         static ChassisTuning Baseline()
@@ -284,6 +451,7 @@ namespace CinderConcern.Phase0
                 CorrectiveStrength = 0.85f,
                 AlignmentThreshold = 12f,
                 MomentumRetention = 0.62f,
+                MomentumBleedRate = 12f,
                 LowSpeedPivotAssist = 1f,
                 TorsoTurnRate = 140f,
                 FuelDuration = 3f,
@@ -292,7 +460,6 @@ namespace CinderConcern.Phase0
                 VerticalThrust = 24f,
                 LateralThrust = 15f,
                 HoverCeiling = 5f,
-                CeilingFadeBand = 1.2f,
                 AirControlStrength = 0.35f,
             };
         }

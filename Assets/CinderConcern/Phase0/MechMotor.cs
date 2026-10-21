@@ -37,6 +37,10 @@ namespace CinderConcern.Phase0
     public static class MechMotor
     {
         public const float Gravity = 9.81f;
+        /// Downward speed once a landing has settled. Keeps the controller in contact.
+        public const float LandingRestVelocity = -2f;
+        /// How quickly impact speed eases toward <see cref="LandingRestVelocity"/>, in m/s².
+        public const float LandingSettleRate = 40f;
         const float VerticalSubstep = 1f / 120f;
 
         // Unity yaw: Euler(0, yaw, 0) * forward. yaw 0 => +Z, yaw 90 => +X.
@@ -143,7 +147,13 @@ namespace CinderConcern.Phase0
             {
                 pose.Spool = 0f;
                 if (groundedContact && pose.VerticalVelocity <= 0.2f)
-                    pose.VerticalVelocity = -2f;
+                {
+                    // Landing settle replaces the old hard snap to rest speed.
+                    pose.VerticalVelocity = Mathf.MoveTowards(
+                        pose.VerticalVelocity,
+                        LandingRestVelocity,
+                        LandingSettleRate * dt);
+                }
                 else
                     pose.VerticalVelocity -= Gravity * dt;
 
@@ -205,12 +215,16 @@ namespace CinderConcern.Phase0
                 thrustDir = blended.sqrMagnitude > 0.0001f ? blended.normalized : facing;
             }
 
+            float carriedSpeed = pose.PlanarVelocity.magnitude;
             pose.PlanarVelocity += thrustDir * (tuning.Acceleration * input) * dt;
             ShedLateral(ref pose, thrustDir, tuning.MomentumRetention, dt);
 
             float max = tuning.MaxSpeed * overdrive.MaxSpeed;
             if (pose.PlanarVelocity.magnitude > max)
                 pose.PlanarVelocity = pose.PlanarVelocity.normalized * max;
+
+            // BleedHeading rate-limits planar speed toward the retention floor — mass, not a hitch.
+            BleedHeading(ref pose, wishDir, tuning.MomentumRetention, tuning.MomentumBleedRate, max, carriedSpeed, dt);
         }
 
         static void StepAirborne(
@@ -236,6 +250,44 @@ namespace CinderConcern.Phase0
             float max = tuning.MaxSpeed * overdrive.MaxSpeed;
             if (pose.PlanarVelocity.magnitude > max)
                 pose.PlanarVelocity = pose.PlanarVelocity.normalized * max;
+        }
+
+        /// <summary>
+        /// Walks planar speed toward MaxSpeed * retention as the stick opposes velocity.
+        /// While above that floor, this frame's acceleration does not raise the speed being walked down.
+        /// </summary>
+        static void BleedHeading(
+            ref MechPose pose,
+            Vector3 wishDir,
+            float retention,
+            float bleedRate,
+            float maxSpeed,
+            float carriedSpeed,
+            float dt)
+        {
+            float speed = pose.PlanarVelocity.magnitude;
+            if (speed <= 0.0001f || maxSpeed <= 0.0001f || dt <= 0f)
+                return;
+
+            float alignment = Vector3.Dot(pose.PlanarVelocity / speed, wishDir);
+            float opposition = Mathf.Clamp01((1f - alignment) * 0.5f);
+            float keep = Mathf.Lerp(1f, Mathf.Clamp01(retention), opposition);
+            float allowed = maxSpeed * keep;
+            float step = Mathf.Max(0f, bleedRate) * dt;
+
+            float next;
+            if (carriedSpeed > allowed)
+            {
+                // One budget for the whole frame. Thrust and the walk share it, so neither can hitch.
+                next = Mathf.MoveTowards(carriedSpeed, allowed, step);
+            }
+            else
+            {
+                next = Mathf.MoveTowards(speed, allowed, step);
+            }
+
+            if (speed > 0.0000001f && Mathf.Abs(next - speed) > 0.0000001f)
+                pose.PlanarVelocity *= next / speed;
         }
 
         static void ShedLateral(ref MechPose pose, Vector3 thrustDir, float retention, float dt)

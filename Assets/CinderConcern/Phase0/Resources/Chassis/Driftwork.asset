@@ -20,6 +20,7 @@ MonoBehaviour:
   CorrectiveStrength: 0.85
   AlignmentThreshold: 12
   MomentumRetention: 0.62
+  MomentumBleedRate: 1200
   LowSpeedPivotAssist: 1.35
   TorsoTurnRate: 140
   JumpJetFuelDuration: 3
@@ -28,6 +29,5 @@ MonoBehaviour:
   JumpJetVerticalThrust: 2400
   JumpJetLateralThrust: 1500
   JumpJetHoverCeiling: 500
-  JumpJetCeilingFadeBand: 120
   JumpJetAirControlStrength: 0.35
   HardpointCount: 3
