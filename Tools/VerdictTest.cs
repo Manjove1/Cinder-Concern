@@ -243,7 +243,9 @@ public static class VerdictTest
         ChassisData c = ScriptableObject.CreateInstance<ChassisData>();
         c.DisplayName = s.DisplayName;
         c.ChassisID = s.ChassisID;
+        c.WeightClass = s.WeightClass;
         c.MaxSpeed = s.MaxSpeed;
+        c.ReverseSpeedScale = s.ReverseSpeedScale;
         c.Acceleration = s.Acceleration;
         c.LegTurnRate = s.LegTurnRate;
         c.CorrectiveStrength = s.CorrectiveStrength;
@@ -255,6 +257,7 @@ public static class VerdictTest
         c.JumpJetFuelDuration = s.JumpJetFuelDuration;
         c.JumpJetRefillTime = s.JumpJetRefillTime;
         c.JumpJetSpoolUpTime = s.JumpJetSpoolUpTime;
+        c.JumpJetSpoolDownTime = s.JumpJetSpoolDownTime;
         c.JumpJetVerticalThrust = s.JumpJetVerticalThrust;
         c.JumpJetLateralThrust = s.JumpJetLateralThrust;
         c.JumpJetHoverCeiling = s.JumpJetHoverCeiling;

@@ -63,10 +63,10 @@ namespace CinderConcern.Phase0
 
         public void ApplyChassisData(ChassisData data)
         {
+            ChassisTuning next = data.ToTuning();
+            pose.Fuel = MechMotor.FuelAfterSwap(pose.Fuel, tuning.FuelDuration, next.FuelDuration);
             chassis = data;
-            tuning = data.ToTuning();
-            pose.Fuel = tuning.FuelDuration;
-            pose.Spool = 0f;
+            tuning = next;
         }
 
         void Update()
@@ -82,6 +82,7 @@ namespace CinderConcern.Phase0
             StepMotor(dt);
             ApplyBody();
             body.Move(pose.PlanarVelocity * dt + Vector3.up * pose.VerticalDisplacement);
+            RecoverFromFall();
             if ((body.collisionFlags & CollisionFlags.Sides) != 0)
             {
                 Vector3 flat = Vector3.ProjectOnPlane(body.velocity, Vector3.up);
@@ -182,8 +183,9 @@ namespace CinderConcern.Phase0
 
         void StepMotor(float dt)
         {
-            float height = HeightAboveGround();
-            bool grounded = body.isGrounded && height < 0.4f && pose.VerticalVelocity <= 0.25f;
+            float probed = ProbeGroundHeight();
+            bool grounded = MechMotor.IsSupported(body.isGrounded, probed, pose.VerticalVelocity);
+            float height = MechMotor.HeightForMotor(grounded, probed);
             var overdrive = OverdriveModifiers.Identity;
             if (OverdriveActive)
             {
@@ -216,12 +218,54 @@ namespace CinderConcern.Phase0
             torso.localRotation = Quaternion.Euler(-pose.TorsoPitch, localYaw, 0f);
         }
 
-        float HeightAboveGround()
+        const float ProbeLift = 0.25f;
+        const float ProbeRange = 40f;
+        const float KillPlaneY = -12f;
+
+        /// <summary>
+        /// Nearest support under the capsule footprint. A miss on every ray is no ground (negative),
+        /// not a height to subtract. Ground that is simply far away stays a real distance.
+        /// </summary>
+        float ProbeGroundHeight()
         {
-            Vector3 origin = transform.position + Vector3.up * 0.25f;
-            if (Physics.Raycast(origin, Vector3.down, out RaycastHit hit, 80f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
-                return Mathf.Max(0f, hit.distance - 0.25f);
-            return 80f;
+            float radius = body != null ? body.radius : 0.55f;
+            Vector3 origin = transform.position + Vector3.up * ProbeLift;
+            Vector3[] offsets =
+            {
+                Vector3.zero,
+                new Vector3(radius, 0f, 0f),
+                new Vector3(-radius, 0f, 0f),
+                new Vector3(0f, 0f, radius),
+                new Vector3(0f, 0f, -radius),
+            };
+
+            bool any = false;
+            float nearest = 0f;
+            for (int i = 0; i < offsets.Length; i++)
+            {
+                if (!Physics.Raycast(origin + offsets[i], Vector3.down, out RaycastHit hit, ProbeRange, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                    continue;
+
+                float height = Mathf.Max(0f, hit.distance - ProbeLift);
+                if (!any || height < nearest)
+                    nearest = height;
+                any = true;
+            }
+
+            return any ? nearest : -1f;
+        }
+
+        void RecoverFromFall()
+        {
+            if (transform.position.y >= KillPlaneY)
+                return;
+
+            // A real fall off the arena. The hover ceiling does not handle this.
+            body.enabled = false;
+            transform.position = new Vector3(0f, 0.1f, 0f);
+            body.enabled = true;
+            pose.VerticalVelocity = 0f;
+            pose.PlanarVelocity = Vector3.zero;
         }
 
         void OnDestroy()

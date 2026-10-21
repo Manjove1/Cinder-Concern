@@ -14,7 +14,9 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   DisplayName: Sparrow
   ChassisID: Sparrow
-  MaxSpeed: 1050
+  WeightClass: 2
+  MaxSpeed: 1450
+  ReverseSpeedScale: 0.75
   Acceleration: 2000
   LegTurnRate: 130
   CorrectiveStrength: 0.5
@@ -26,6 +28,7 @@ MonoBehaviour:
   JumpJetFuelDuration: 4.5
   JumpJetRefillTime: 3.5
   JumpJetSpoolUpTime: 0.15
+  JumpJetSpoolDownTime: 0.2
   JumpJetVerticalThrust: 2800
   JumpJetLateralThrust: 1800
   JumpJetHoverCeiling: 680

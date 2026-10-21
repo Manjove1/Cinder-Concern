@@ -14,7 +14,9 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   DisplayName: Anvil
   ChassisID: Anvil
-  MaxSpeed: 550
+  WeightClass: 0
+  MaxSpeed: 750
+  ReverseSpeedScale: 0.55
   Acceleration: 1000
   LegTurnRate: 60
   CorrectiveStrength: 1
@@ -26,6 +28,7 @@ MonoBehaviour:
   JumpJetFuelDuration: 2
   JumpJetRefillTime: 7
   JumpJetSpoolUpTime: 0.55
+  JumpJetSpoolDownTime: 0.2
   JumpJetVerticalThrust: 1900
   JumpJetLateralThrust: 1000
   JumpJetHoverCeiling: 380

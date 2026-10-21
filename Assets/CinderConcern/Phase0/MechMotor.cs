@@ -37,6 +37,7 @@ namespace CinderConcern.Phase0
     public static class MechMotor
     {
         public const float Gravity = 9.81f;
+        public const float ReverseThreshold = 135f;
         /// Downward speed once a landing has settled. Keeps the controller in contact.
         public const float LandingRestVelocity = -2f;
         /// How quickly impact speed eases toward <see cref="LandingRestVelocity"/>, in m/s².
@@ -75,7 +76,9 @@ namespace CinderConcern.Phase0
             bool jetting = jetsHeld && pose.Fuel > 0.0001f;
             IntegrateVertical(ref pose, tuning, dt, jetting, groundedContact, heightAboveGround);
 
-            bool airborne = !groundedContact || heightAboveGround > 0.45f || pose.VerticalVelocity > 0.2f;
+            // A negative height is a missed probe: no ground, not a distance. Do not treat it as airborne-by-altitude.
+            bool airborne = !groundedContact || pose.VerticalVelocity > 0.2f
+                || (heightAboveGround >= 0f && heightAboveGround > 0.45f);
             Vector3 wish = FlatForward(aimYaw) * move.y + FlatRight(aimYaw) * move.x;
 
             if (airborne)
@@ -101,10 +104,20 @@ namespace CinderConcern.Phase0
                 float spoolStep = tuning.SpoolUpTime <= 0.0001f ? 1f : dt / tuning.SpoolUpTime;
                 pose.Spool = Mathf.MoveTowards(pose.Spool, 1f, spoolStep);
                 pose.Fuel = Mathf.Max(0f, pose.Fuel - dt);
+            }
+            else
+            {
+                // Spool-down on release and fuel-out — symmetric to spool-up, not a hard cut.
+                float spoolStep = tuning.SpoolDownTime <= 0.0001f ? 1f : dt / tuning.SpoolDownTime;
+                pose.Spool = Mathf.MoveTowards(pose.Spool, 0f, spoolStep);
+            }
 
+            if (pose.Spool > 0.0001f)
+            {
                 // Ceiling is a gravity-limited braking curve, not a wall and not a thrust fade.
-                // Substeps keep a long frame on that curve instead of jumping the ceiling.
-                float height = heightAboveGround;
+                // A missed probe is no ground, not a height to subtract.
+                bool hasGround = heightAboveGround >= 0f;
+                float height = hasGround ? heightAboveGround : 0f;
                 float left = dt;
                 while (left > 0.0000001f)
                 {
@@ -113,9 +126,12 @@ namespace CinderConcern.Phase0
                     // Airborne and falling: full thrust still fights gravity before climb.
                     pose.VerticalVelocity += (appliedThrust - Gravity) * hdt;
 
-                    float brake = CeilingBrakeSpeed(height, tuning.HoverCeiling);
-                    if (pose.VerticalVelocity > brake)
-                        pose.VerticalVelocity = brake;
+                    if (hasGround)
+                    {
+                        float brake = CeilingBrakeSpeed(height, tuning.HoverCeiling);
+                        if (pose.VerticalVelocity > brake)
+                            pose.VerticalVelocity = brake;
+                    }
 
                     // Spool can be under 1g. Do not sink into the floor and then pay that -vy back.
                     if (groundedContact && pose.VerticalVelocity < 0f)
@@ -125,48 +141,84 @@ namespace CinderConcern.Phase0
                     height += step;
                     pose.VerticalDisplacement += step;
 
-                    if (height > tuning.HoverCeiling && pose.VerticalVelocity > 0f)
-                    {
-                        // Last-resort backstop. The brake curve should already have bled the climb.
-                        pose.VerticalDisplacement -= height - tuning.HoverCeiling;
-                        height = tuning.HoverCeiling;
-                        pose.VerticalVelocity = 0f;
-                    }
-                    else if (height > tuning.HoverCeiling)
+                    // Last-resort backstop for a climb that crosses the ceiling inside this substep.
+                    // Only the metres just crossed are pulled back. A chassis already far above, or a
+                    // missed ray, is not dragged to the ceiling.
+                    if (hasGround && height > tuning.HoverCeiling && pose.VerticalVelocity > 0f)
                     {
                         float overshoot = height - tuning.HoverCeiling;
-                        pose.VerticalDisplacement -= overshoot;
-                        height = tuning.HoverCeiling;
-                        pose.VerticalVelocity = -Mathf.Clamp(overshoot, 0f, 3f);
+                        if (overshoot <= 1f)
+                        {
+                            pose.VerticalDisplacement -= overshoot;
+                            height = tuning.HoverCeiling;
+                        }
+                        pose.VerticalVelocity = 0f;
                     }
 
                     left -= hdt;
                 }
             }
+            else if (groundedContact && pose.VerticalVelocity <= 0.2f)
+            {
+                // Landing settle replaces the old hard snap to rest speed.
+                pose.VerticalVelocity = Mathf.MoveTowards(
+                    pose.VerticalVelocity,
+                    LandingRestVelocity,
+                    LandingSettleRate * dt);
+                pose.VerticalDisplacement = pose.VerticalVelocity * dt;
+            }
             else
             {
-                pose.Spool = 0f;
-                if (groundedContact && pose.VerticalVelocity <= 0.2f)
-                {
-                    // Landing settle replaces the old hard snap to rest speed.
-                    pose.VerticalVelocity = Mathf.MoveTowards(
-                        pose.VerticalVelocity,
-                        LandingRestVelocity,
-                        LandingSettleRate * dt);
-                }
-                else
-                    pose.VerticalVelocity -= Gravity * dt;
-
+                pose.VerticalVelocity -= Gravity * dt;
                 pose.VerticalDisplacement = pose.VerticalVelocity * dt;
-
-                if (groundedContact)
-                {
-                    float refillPerSecond = tuning.RefillTime <= 0.0001f
-                        ? tuning.FuelDuration
-                        : tuning.FuelDuration / tuning.RefillTime;
-                    pose.Fuel = Mathf.Min(tuning.FuelDuration, pose.Fuel + refillPerSecond * dt);
-                }
             }
+
+            if (groundedContact && !jetting)
+            {
+                float refillPerSecond = tuning.RefillTime <= 0.0001f
+                    ? tuning.FuelDuration
+                    : tuning.FuelDuration / tuning.RefillTime;
+                pose.Fuel = Mathf.Min(tuning.FuelDuration, pose.Fuel + refillPerSecond * dt);
+            }
+        }
+
+        /// <summary>
+        /// Remaining fuel fraction carries to the next chassis. A swap does not grant a full tank.
+        /// No previous chassis (duration 0) starts full.
+        /// </summary>
+        public static float FuelAfterSwap(float currentFuel, float previousDuration, float nextDuration)
+        {
+            if (previousDuration <= 0.0001f)
+                return Mathf.Max(0f, nextDuration);
+
+            float fraction = Mathf.Clamp01(currentFuel / previousDuration);
+            return Mathf.Max(0f, nextDuration) * fraction;
+        }
+
+        /// <summary>
+        /// Capsule contact counts even when the centre ray has walked off a ledge.
+        /// A negative probed height is no ground, not a sample under 0.4 m.
+        /// </summary>
+        public static bool IsSupported(bool capsuleGrounded, float probedHeight, float verticalVelocity)
+        {
+            if (verticalVelocity > 0.25f)
+                return false;
+            if (capsuleGrounded)
+                return true;
+            return probedHeight >= 0f && probedHeight < 0.4f;
+        }
+
+        /// <summary>
+        /// Height passed into the motor. Negative means the probe missed: no ground, not a height to subtract.
+        /// A supported capsule whose centre ray hit the floor below the ledge reports feet-on-surface, not that gap.
+        /// </summary>
+        public static float HeightForMotor(bool supported, float probedHeight)
+        {
+            if (probedHeight < 0f)
+                return supported ? 0f : -1f;
+            if (supported && probedHeight > 0.4f)
+                return 0f;
+            return probedHeight;
         }
 
         /// <summary>
@@ -192,17 +244,24 @@ namespace CinderConcern.Phase0
 
             if (input < 0.2f)
             {
-                pose.LegYaw = Mathf.MoveTowardsAngle(pose.LegYaw, aimYaw, legRate * 0.25f * dt);
+                // Legs hold their facing. Aim is the torso's job.
                 pose.PlanarVelocity = Vector3.MoveTowards(pose.PlanarVelocity, Vector3.zero, tuning.Acceleration * dt);
+                return;
+            }
+
+            Vector3 wishDir = wish / wish.magnitude;
+            float desiredYaw = Mathf.Atan2(wishDir.x, wishDir.z) * Mathf.Rad2Deg;
+            float gap = Mathf.Abs(Mathf.DeltaAngle(pose.LegYaw, desiredYaw));
+            if (gap > ReverseThreshold)
+            {
+                // Back-step. Legs hold facing. Deceleration is thrust against velocity. BleedHeading does not run.
+                StepReverse(ref pose, tuning, overdrive, dt, input);
                 return;
             }
 
             if (pose.PlanarVelocity.magnitude < tuning.MaxSpeed * 0.25f)
                 legRate *= tuning.LowSpeedPivotAssist;
 
-            Vector3 wishDir = wish / wish.magnitude;
-            float desiredYaw = Mathf.Atan2(wishDir.x, wishDir.z) * Mathf.Rad2Deg;
-            float gap = Mathf.Abs(Mathf.DeltaAngle(pose.LegYaw, desiredYaw));
             pose.LegYaw = Mathf.MoveTowardsAngle(pose.LegYaw, desiredYaw, legRate * dt);
 
             bool corrective = gap > tuning.AlignmentThreshold;
@@ -225,6 +284,29 @@ namespace CinderConcern.Phase0
 
             // BleedHeading rate-limits planar speed toward the retention floor — mass, not a hitch.
             BleedHeading(ref pose, wishDir, tuning.MomentumRetention, tuning.MomentumBleedRate, max, carriedSpeed, dt);
+        }
+
+        static void StepReverse(
+            ref MechPose pose,
+            in ChassisTuning tuning,
+            in OverdriveModifiers overdrive,
+            float dt,
+            float input)
+        {
+            Vector3 facing = FlatForward(pose.LegYaw);
+            Vector3 thrustDir = -facing;
+            pose.PlanarVelocity += thrustDir * (tuning.Acceleration * input) * dt;
+            ShedLateral(ref pose, thrustDir, tuning.MomentumRetention, dt);
+
+            float speed = pose.PlanarVelocity.magnitude;
+            if (speed <= 0.0001f)
+                return;
+
+            float max = tuning.MaxSpeed * overdrive.MaxSpeed;
+            float along = Vector3.Dot(pose.PlanarVelocity, facing);
+            float limit = along < 0f ? max * Mathf.Clamp01(tuning.ReverseSpeedScale) : max;
+            if (speed > limit)
+                pose.PlanarVelocity *= limit / speed;
         }
 
         static void StepAirborne(

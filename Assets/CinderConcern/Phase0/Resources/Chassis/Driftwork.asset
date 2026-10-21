@@ -14,7 +14,9 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   DisplayName: Driftwork
   ChassisID: Driftwork
-  MaxSpeed: 800
+  WeightClass: 1
+  MaxSpeed: 1100
+  ReverseSpeedScale: 0.65
   Acceleration: 1500
   LegTurnRate: 90
   CorrectiveStrength: 0.85
@@ -26,6 +28,7 @@ MonoBehaviour:
   JumpJetFuelDuration: 3
   JumpJetRefillTime: 5
   JumpJetSpoolUpTime: 0.3
+  JumpJetSpoolDownTime: 0.2
   JumpJetVerticalThrust: 2400
   JumpJetLateralThrust: 1500
   JumpJetHoverCeiling: 500

@@ -3,6 +3,13 @@ using UnityEngine;
 
 namespace CinderConcern.Phase0
 {
+    public enum WeightClass
+    {
+        Heavy,
+        Medium,
+        Light,
+    }
+
     /// <summary>
     /// Distances, speeds, and accelerations are authored in Unreal centimeters (1 uu = 1 cm)
     /// so the inspector matches the design doc. <see cref="ToTuning"/> converts those to meters.
@@ -15,9 +22,13 @@ namespace CinderConcern.Phase0
         [Header("Identity")]
         public string DisplayName = "Driftwork";
         public string ChassisID = "Driftwork";
+        public WeightClass WeightClass = WeightClass.Medium;
 
         [Header("Legs")]
         public float MaxSpeed = 800f;
+        [Range(0f, 1f)]
+        [Tooltip("fraction of MaxSpeed available while walking backwards.")]
+        public float ReverseSpeedScale = 0.65f;
         public float Acceleration = 1500f;
         public float LegTurnRate = 90f;
         public float CorrectiveStrength = 0.85f;
@@ -37,6 +48,8 @@ namespace CinderConcern.Phase0
         public float JumpJetFuelDuration = 3f;
         public float JumpJetRefillTime = 5f;
         public float JumpJetSpoolUpTime = 0.3f;
+        [Tooltip("Seconds. Spool falls from full to zero on release and fuel-out.")]
+        public float JumpJetSpoolDownTime = 0.2f;
         public float JumpJetVerticalThrust = 2400f;
         public float JumpJetLateralThrust = 1500f;
         public float JumpJetHoverCeiling = 500f;
@@ -51,6 +64,7 @@ namespace CinderConcern.Phase0
             return new ChassisTuning
             {
                 MaxSpeed = MaxSpeed * UnrealUnitToMeters,
+                ReverseSpeedScale = ReverseSpeedScale,
                 Acceleration = Acceleration * UnrealUnitToMeters,
                 LegTurnRate = LegTurnRate,
                 CorrectiveStrength = CorrectiveStrength,
@@ -59,9 +73,11 @@ namespace CinderConcern.Phase0
                 MomentumBleedRate = MomentumBleedRate * UnrealUnitToMeters,
                 LowSpeedPivotAssist = LowSpeedPivotAssist,
                 TorsoTurnRate = TorsoTurnRate,
+                WeightClass = WeightClass,
                 FuelDuration = JumpJetFuelDuration,
                 RefillTime = JumpJetRefillTime,
                 SpoolUpTime = JumpJetSpoolUpTime,
+                SpoolDownTime = JumpJetSpoolDownTime,
                 VerticalThrust = JumpJetVerticalThrust * UnrealUnitToMeters,
                 LateralThrust = JumpJetLateralThrust * UnrealUnitToMeters,
                 HoverCeiling = JumpJetHoverCeiling * UnrealUnitToMeters,
@@ -75,6 +91,8 @@ namespace CinderConcern.Phase0
     public struct ChassisTuning
     {
         public float MaxSpeed;
+        // ratio, NOT scaled by UnrealUnitToMeters
+        public float ReverseSpeedScale;
         public float Acceleration;
         public float LegTurnRate;
         public float CorrectiveStrength;
@@ -83,9 +101,11 @@ namespace CinderConcern.Phase0
         public float MomentumBleedRate;
         public float LowSpeedPivotAssist;
         public float TorsoTurnRate;
+        public WeightClass WeightClass;
         public float FuelDuration;
         public float RefillTime;
         public float SpoolUpTime;
+        public float SpoolDownTime;
         public float VerticalThrust;
         public float LateralThrust;
         public float HoverCeiling;

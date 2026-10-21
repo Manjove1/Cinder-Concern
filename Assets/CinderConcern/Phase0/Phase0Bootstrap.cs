@@ -17,11 +17,13 @@ namespace CinderConcern.Phase0
                 return;
             }
 
+#if UNITY_EDITOR
             var failures = MechFeelSelfTest.Run(roster);
             for (int i = 0; i < failures.Count; i++)
                 Debug.LogError("Phase 0 self-test: " + failures[i]);
             if (failures.Count == 0)
                 Debug.Log("Phase 0 self-test passed (" + roster.Length + " chassis).");
+#endif
 
             var actions = Resources.Load<InputActionAsset>("MechControls");
             if (actions == null)

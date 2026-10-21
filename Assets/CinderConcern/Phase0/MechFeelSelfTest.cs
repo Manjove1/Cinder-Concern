@@ -17,6 +17,7 @@ namespace CinderConcern.Phase0
             CheckTorsoLeadsLegs(failures);
             CheckFallThenClimb(failures);
             CheckHoverCeiling(failures);
+            CheckMissedGroundDoesNotTeleport(failures);
             CheckLandingSettle(failures);
             CheckFuel(failures);
             CheckOverdriveTightensCircle(failures);
@@ -34,7 +35,18 @@ namespace CinderConcern.Phase0
             CheckAssetConversion(failures, driftwork);
             CheckAssetConversion(failures, anvil);
             CheckAssetConversion(failures, sparrow);
+            ExpectClass(failures, driftwork, WeightClass.Medium);
+            ExpectClass(failures, anvil, WeightClass.Heavy);
+            ExpectClass(failures, sparrow, WeightClass.Light);
+            CheckIdleLegsHold(failures, driftwork);
+            CheckIdleLegsHold(failures, anvil);
+            CheckIdleLegsHold(failures, sparrow);
             CheckTurnBleed(failures, driftwork, anvil, sparrow);
+            CheckReverse(failures, driftwork);
+            CheckReverse(failures, anvil);
+            CheckReverse(failures, sparrow);
+            CheckSpoolDown(failures, driftwork, anvil, sparrow);
+            CheckSwapKeepsFuelFraction(failures);
             return failures;
         }
 
@@ -127,8 +139,8 @@ namespace CinderConcern.Phase0
             pose = Sim(pose, tuning, OverdriveModifiers.Identity, 0.5f, Vector2.zero, 90f, 10f, false, true, 0f);
             if (Mathf.Abs(Mathf.DeltaAngle(pose.TorsoYaw, 90f)) > 25f)
                 failures.Add("torso should acquire aim quickly, yaw " + pose.TorsoYaw.ToString("0.0"));
-            if (Mathf.Abs(pose.LegYaw) > 20f)
-                failures.Add("idle legs should ease toward aim slowly, yaw " + pose.LegYaw.ToString("0.0"));
+            if (Mathf.Abs(pose.LegYaw) > 0.5f)
+                failures.Add("idle legs must hold facing, yaw " + pose.LegYaw.ToString("0.0"));
             if (Mathf.Abs(pose.TorsoPitch - 10f) > 4f)
                 failures.Add("torso pitch should track aim pitch, got " + pose.TorsoPitch.ToString("0.0"));
         }
@@ -259,6 +271,52 @@ namespace CinderConcern.Phase0
             return result;
         }
 
+        static void CheckMissedGroundDoesNotTeleport(List<string> failures)
+        {
+            var tuning = Baseline();
+            const float dt = 1f / 60f;
+
+            // The old centre-ray miss returned 80. The lower backstop then subtracted ~75 m in one frame.
+            MechPose sentinel = new MechPose { Fuel = tuning.FuelDuration, Spool = 1f };
+            MechMotor.Step(ref sentinel, tuning, OverdriveModifiers.Identity, dt, Vector2.zero, 0f, 0f, true, false, 80f);
+            if (sentinel.VerticalDisplacement < -1f || sentinel.VerticalDisplacement > 1f)
+                failures.Add("ceiling backstop teleported on a far height, displacement "
+                    + sentinel.VerticalDisplacement.ToString("0.00"));
+
+            // A missed probe is no ground, not a height to subtract.
+            MechPose miss = new MechPose { Fuel = tuning.FuelDuration, Spool = 1f };
+            MechMotor.Step(ref miss, tuning, OverdriveModifiers.Identity, dt, Vector2.zero, 0f, 0f, true, false, -1f);
+            if (miss.VerticalDisplacement < -1f || miss.VerticalDisplacement > 1f)
+                failures.Add("missed ground teleported, displacement " + miss.VerticalDisplacement.ToString("0.00"));
+
+            // Centre ray past the pillar reports the floor ~5 m down. Capsule contact still supports.
+            const float ledgeProbe = 5f;
+            bool supported = MechMotor.IsSupported(true, ledgeProbe, 0f);
+            float motorHeight = MechMotor.HeightForMotor(supported, ledgeProbe);
+            if (!supported)
+                failures.Add("supported ledge was read as airborne");
+            if (Mathf.Abs(motorHeight) > 0.001f)
+                failures.Add("supported ledge passed the floor gap as altitude, height " + motorHeight.ToString("0.00"));
+            if (MechMotor.IsSupported(false, ledgeProbe, 0f))
+                failures.Add("an unsupported 5 m gap was read as grounded");
+            if (MechMotor.HeightForMotor(false, -1f) >= 0f)
+                failures.Add("a missed probe was treated as a height");
+            if (!MechMotor.IsSupported(false, 0.1f, 0f))
+                failures.Add("a near probe without capsule contact should still be grounded");
+            if (MechMotor.IsSupported(true, 0f, 2f))
+                failures.Add("upward speed should leave the ground");
+
+            MechPose refill = new MechPose { Fuel = 1f };
+            refill = Sim(refill, tuning, OverdriveModifiers.Identity, 1f, Vector2.zero, 0f, 0f, false, supported, motorHeight);
+            if (refill.Fuel < 1.5f)
+                failures.Add("supported ledge should refill fuel, got " + refill.Fuel.ToString("0.00"));
+
+            MechPose circle = new MechPose { Fuel = tuning.FuelDuration };
+            circle = Sim(circle, tuning, OverdriveModifiers.Identity, 0.25f, new Vector2(1f, 0f), 0f, 0f, false, supported, motorHeight);
+            if (circle.LegYaw < 10f)
+                failures.Add("supported ledge should keep the corrective circle, yaw " + circle.LegYaw.ToString("0.0"));
+        }
+
         static void CheckLandingSettle(List<string> failures)
         {
             var tuning = Baseline();
@@ -318,6 +376,7 @@ namespace CinderConcern.Phase0
             public float Drop;
             public float Retention;
             public float BiggestFrameDrop;
+            public float FloorAtMin;
         }
 
         static void CheckTurnBleed(List<string> failures, ChassisData driftwork, ChassisData anvilData, ChassisData sparrowData)
@@ -333,7 +392,7 @@ namespace CinderConcern.Phase0
             RequireSpread(failures, sparrowData.ChassisID, sparrow);
 
             if (!(anvil.Drop > sparrow.Drop))
-                failures.Add("Anvil should bleed more speed than Sparrow on a 180, drops "
+                failures.Add("Anvil should bleed more speed than Sparrow on a 90, drops "
                     + anvil.Drop.ToString("0.00") + " vs " + sparrow.Drop.ToString("0.00"));
 
             if (!(anvil.Retention < drift.Retention && drift.Retention < sparrow.Retention))
@@ -355,7 +414,7 @@ namespace CinderConcern.Phase0
         static void RequireDip(List<string> failures, string name, BleedResult bleed)
         {
             if (!(bleed.MinSpeed < bleed.MaxSpeed - 0.05f))
-                failures.Add(name + " 180 should drop below MaxSpeed " + bleed.MaxSpeed.ToString("0.00")
+                failures.Add(name + " 90 should drop below MaxSpeed " + bleed.MaxSpeed.ToString("0.00")
                     + ", min " + bleed.MinSpeed.ToString("0.00"));
         }
 
@@ -363,16 +422,16 @@ namespace CinderConcern.Phase0
         {
             // 15 m/s² is 0.25 m/s at 60 Hz. Float division lands a hair over the literal.
             if (bleed.BiggestFrameDrop > 0.25f + 0.001f)
-                failures.Add(name + " 180 bled " + bleed.BiggestFrameDrop.ToString("0.00")
+                failures.Add(name + " 90 bled " + bleed.BiggestFrameDrop.ToString("0.00")
                     + " m/s in one 60 Hz frame; the retention floor must be approached, not clamped");
         }
 
         static void ExpectRetentionDrop(List<string> failures, string name, BleedResult bleed)
         {
-            float expected = bleed.MaxSpeed * (1f - Mathf.Clamp01(bleed.Retention));
-            if (Mathf.Abs(bleed.Drop - expected) > 0.08f)
-                failures.Add(name + " turn drop should follow MomentumRetention " + bleed.Retention.ToString("0.00")
-                    + ", expected " + expected.ToString("0.00") + " got " + bleed.Drop.ToString("0.00"));
+            // The circle closes the angle while speed is still walking down, so the floor is the one at the bottom.
+            if (Mathf.Abs(bleed.MinSpeed - bleed.FloorAtMin) > 0.08f)
+                failures.Add(name + " 90 min should sit on the retention floor, floor " + bleed.FloorAtMin.ToString("0.00")
+                    + " got " + bleed.MinSpeed.ToString("0.00"));
         }
 
         static BleedResult MeasureReversal(ChassisTuning tuning)
@@ -386,15 +445,23 @@ namespace CinderConcern.Phase0
             float prev = pose.PlanarVelocity.magnitude;
             float min = prev;
             float biggest = 0f;
+            float floorAtMin = 0f;
+            Vector3 wishDir = MechMotor.FlatForward(0f);
             for (int i = 0; i < 180; i++)
             {
-                MechMotor.Step(ref pose, tuning, id, dt, new Vector2(-1f, 0f), 0f, 0f, false, true, 0f);
+                MechMotor.Step(ref pose, tuning, id, dt, new Vector2(0f, 1f), 0f, 0f, false, true, 0f);
                 float speed = pose.PlanarVelocity.magnitude;
                 float frameDrop = prev - speed;
                 if (frameDrop > biggest)
                     biggest = frameDrop;
                 if (speed < min)
+                {
                     min = speed;
+                    float alignment = speed > 0.0001f ? Vector3.Dot(pose.PlanarVelocity / speed, wishDir) : 1f;
+                    float opposition = Mathf.Clamp01((1f - alignment) * 0.5f);
+                    float keep = Mathf.Lerp(1f, Mathf.Clamp01(tuning.MomentumRetention), opposition);
+                    floorAtMin = tuning.MaxSpeed * keep;
+                }
                 prev = speed;
             }
 
@@ -405,7 +472,150 @@ namespace CinderConcern.Phase0
                 Drop = tuning.MaxSpeed - min,
                 Retention = tuning.MomentumRetention,
                 BiggestFrameDrop = biggest,
+                FloorAtMin = floorAtMin,
             };
+        }
+
+        static void CheckIdleLegsHold(List<string> failures, ChassisData data)
+        {
+            ChassisTuning tuning = data.ToTuning();
+            MechPose pose = new MechPose { Fuel = tuning.FuelDuration };
+            pose = Sim(pose, tuning, OverdriveModifiers.Identity, 0.5f, Vector2.zero, 90f, 0f, false, true, 0f);
+            if (Mathf.Abs(pose.LegYaw) > 0.5f)
+                failures.Add(data.ChassisID + " idle legs must hold facing, yaw " + pose.LegYaw.ToString("0.0"));
+        }
+
+        static void CheckReverse(List<string> failures, ChassisData data)
+        {
+            ChassisTuning tuning = data.ToTuning();
+            OverdriveModifiers id = OverdriveModifiers.Identity;
+            const float dt = 1f / 60f;
+            MechPose pose = new MechPose { Fuel = tuning.FuelDuration };
+            for (int i = 0; i < 240; i++)
+                MechMotor.Step(ref pose, tuning, id, dt, new Vector2(0f, 1f), 0f, 0f, false, true, 0f);
+
+            float leg = pose.LegYaw;
+            if (Mathf.Abs(leg) > 1f)
+                failures.Add(data.ChassisID + " forward run yawed the legs to " + leg.ToString("0.0"));
+
+            float min = pose.PlanarVelocity.magnitude;
+            float peakReverse = 0f;
+            for (int i = 0; i < 240; i++)
+            {
+                MechMotor.Step(ref pose, tuning, id, dt, new Vector2(0f, -1f), 0f, 0f, false, true, 0f);
+                float speed = pose.PlanarVelocity.magnitude;
+                if (speed < min)
+                    min = speed;
+                float along = Vector3.Dot(pose.PlanarVelocity, MechMotor.FlatForward(leg));
+                if (along < 0f && speed > peakReverse)
+                    peakReverse = speed;
+            }
+
+            if (Mathf.Abs(Mathf.DeltaAngle(pose.LegYaw, leg)) > 0.5f)
+                failures.Add(data.ChassisID + " reverse yawed the legs to " + pose.LegYaw.ToString("0.0"));
+            if (min > 0.5f)
+                failures.Add(data.ChassisID + " reverse did not pass through zero, min " + min.ToString("0.00"));
+
+            Vector3 back = -MechMotor.FlatForward(pose.LegYaw);
+            float align = pose.PlanarVelocity.sqrMagnitude > 0.01f
+                ? Vector3.Dot(pose.PlanarVelocity.normalized, back)
+                : 0f;
+            if (align < 0.98f)
+                failures.Add(data.ChassisID + " reverse velocity should oppose facing, alignment " + align.ToString("0.00"));
+
+            float cap = tuning.MaxSpeed * tuning.ReverseSpeedScale;
+            if (peakReverse > cap + 0.05f)
+                failures.Add(data.ChassisID + " reverse peak " + peakReverse.ToString("0.00")
+                    + " exceeded cap " + cap.ToString("0.00"));
+            if (peakReverse < cap - 0.2f)
+                failures.Add(data.ChassisID + " reverse peak " + peakReverse.ToString("0.00")
+                    + " did not reach cap " + cap.ToString("0.00"));
+
+            float legBeforeResume = pose.LegYaw;
+            for (int i = 0; i < 20; i++)
+                MechMotor.Step(ref pose, tuning, id, dt, new Vector2(1f, 0f), 0f, 0f, false, true, 0f);
+            if (Mathf.Abs(Mathf.DeltaAngle(pose.LegYaw, legBeforeResume)) < 5f)
+                failures.Add(data.ChassisID + " a 90 degree wish should resume the corrective circle, yaw "
+                    + pose.LegYaw.ToString("0.0"));
+        }
+
+        static void CheckSpoolDown(List<string> failures, ChassisData driftwork, ChassisData anvilData, ChassisData sparrowData)
+        {
+            CheckSpoolRamp(failures, driftwork.ToTuning(), true);
+            CheckSpoolRamp(failures, anvilData.ToTuning(), true);
+            CheckSpoolRamp(failures, sparrowData.ToTuning(), true);
+            CheckSpoolRamp(failures, driftwork.ToTuning(), false);
+            CheckSpoolRamp(failures, anvilData.ToTuning(), false);
+            CheckSpoolRamp(failures, sparrowData.ToTuning(), false);
+
+            var fast = Baseline();
+            fast.SpoolDownTime = 0.15f;
+            var slow = Baseline();
+            slow.SpoolDownTime = 0.25f;
+            float fastTime = TimeUntilSpoolClear(fast, true);
+            float slowTime = TimeUntilSpoolClear(slow, true);
+            if (!(fastTime < slowTime - 0.05f))
+                failures.Add("spool-down should follow SpoolDownTime, 0.15s took " + fastTime.ToString("0.00")
+                    + " and 0.25s took " + slowTime.ToString("0.00"));
+        }
+
+        static void CheckSpoolRamp(List<string> failures, ChassisTuning tuning, bool release)
+        {
+            string mode = release ? "release" : "fuel-out";
+            const float dt = 1f / 60f;
+            var pose = new MechPose
+            {
+                Fuel = release ? tuning.FuelDuration : 0f,
+                Spool = 1f,
+            };
+            float fuelBefore = pose.Fuel;
+            MechMotor.Step(ref pose, tuning, OverdriveModifiers.Identity, dt, Vector2.zero, 0f, 0f, !release, false, 2f);
+            if (pose.Spool <= 0.0001f)
+                failures.Add(tuning.MaxSpeed.ToString("0.00") + " " + mode + " cut spool in one frame");
+            if (pose.Spool > 0.98f)
+                failures.Add(tuning.MaxSpeed.ToString("0.00") + " " + mode + " did not start spool-down, spool " + pose.Spool.ToString("0.00"));
+            if (pose.VerticalVelocity <= 0f)
+                failures.Add(tuning.MaxSpeed.ToString("0.00") + " " + mode + " cut thrust, vy " + pose.VerticalVelocity.ToString("0.000"));
+            if (release && Mathf.Abs(pose.Fuel - fuelBefore) > 0.0001f)
+                failures.Add("release should not burn fuel during spool-down, fuel " + pose.Fuel.ToString("0.00"));
+
+            float time = TimeUntilSpoolClear(tuning, release);
+            if (time <= dt)
+                failures.Add(mode + " spool cleared in one frame");
+            if (Mathf.Abs(time - tuning.SpoolDownTime) > dt + 0.001f)
+                failures.Add(mode + " spool-down took " + time.ToString("0.00") + "s, asset " + tuning.SpoolDownTime.ToString("0.00"));
+        }
+
+        static float TimeUntilSpoolClear(ChassisTuning tuning, bool release)
+        {
+            const float dt = 1f / 60f;
+            var pose = new MechPose
+            {
+                Fuel = release ? tuning.FuelDuration : 0f,
+                Spool = 1f,
+            };
+            for (int i = 0; i < 120; i++)
+            {
+                MechMotor.Step(ref pose, tuning, OverdriveModifiers.Identity, dt, Vector2.zero, 0f, 0f, !release, false, 2f);
+                if (pose.Spool <= 0.0001f)
+                    return (i + 1) * dt;
+            }
+
+            return 99f;
+        }
+
+        static void CheckSwapKeepsFuelFraction(List<string> failures)
+        {
+            float sparrow = MechMotor.FuelAfterSwap(1.5f, 3f, 4.5f);
+            if (Mathf.Abs(sparrow - 2.25f) > 0.001f)
+                failures.Add("mid-burn swap should keep the fuel fraction, Sparrow got " + sparrow.ToString("0.00"));
+            float anvil = MechMotor.FuelAfterSwap(1.5f, 3f, 2f);
+            if (Mathf.Abs(anvil - 1f) > 0.001f)
+                failures.Add("mid-burn swap should keep the fuel fraction, Anvil got " + anvil.ToString("0.00"));
+            if (MechMotor.FuelAfterSwap(0f, 3f, 4.5f) > 0.001f)
+                failures.Add("an empty tank should stay empty across a swap");
+            if (Mathf.Abs(MechMotor.FuelAfterSwap(0f, 0f, 3f) - 3f) > 0.001f)
+                failures.Add("the first chassis apply should start with a full tank");
         }
 
         static void CheckAssetConversion(List<string> failures, ChassisData data)
@@ -413,6 +623,7 @@ namespace CinderConcern.Phase0
             ChassisTuning tuning = data.ToTuning();
             string id = data.ChassisID;
             ExpectMeters(failures, id, "MaxSpeed", tuning.MaxSpeed, data.MaxSpeed);
+            ExpectSame(failures, id, "ReverseSpeedScale", tuning.ReverseSpeedScale, data.ReverseSpeedScale);
             ExpectMeters(failures, id, "Acceleration", tuning.Acceleration, data.Acceleration);
             ExpectSame(failures, id, "LegTurnRate", tuning.LegTurnRate, data.LegTurnRate);
             ExpectSame(failures, id, "CorrectiveStrength", tuning.CorrectiveStrength, data.CorrectiveStrength);
@@ -421,9 +632,12 @@ namespace CinderConcern.Phase0
             ExpectMeters(failures, id, "MomentumBleedRate", tuning.MomentumBleedRate, data.MomentumBleedRate);
             ExpectSame(failures, id, "LowSpeedPivotAssist", tuning.LowSpeedPivotAssist, data.LowSpeedPivotAssist);
             ExpectSame(failures, id, "TorsoTurnRate", tuning.TorsoTurnRate, data.TorsoTurnRate);
+            if (tuning.WeightClass != data.WeightClass)
+                failures.Add(id + " WeightClass did not reach runtime tuning, got " + tuning.WeightClass);
             ExpectSame(failures, id, "JumpJetFuelDuration", tuning.FuelDuration, data.JumpJetFuelDuration);
             ExpectSame(failures, id, "JumpJetRefillTime", tuning.RefillTime, data.JumpJetRefillTime);
             ExpectSame(failures, id, "JumpJetSpoolUpTime", tuning.SpoolUpTime, data.JumpJetSpoolUpTime);
+            ExpectSame(failures, id, "JumpJetSpoolDownTime", tuning.SpoolDownTime, data.JumpJetSpoolDownTime);
             ExpectMeters(failures, id, "JumpJetVerticalThrust", tuning.VerticalThrust, data.JumpJetVerticalThrust);
             ExpectMeters(failures, id, "JumpJetLateralThrust", tuning.LateralThrust, data.JumpJetLateralThrust);
             ExpectMeters(failures, id, "JumpJetHoverCeiling", tuning.HoverCeiling, data.JumpJetHoverCeiling);
@@ -433,6 +647,14 @@ namespace CinderConcern.Phase0
         static void ExpectMeters(List<string> failures, string chassis, string field, float actual, float authoredUu)
         {
             ExpectSame(failures, chassis, field, actual, authoredUu * ChassisData.UnrealUnitToMeters);
+        }
+
+        static void ExpectClass(List<string> failures, ChassisData data, WeightClass expected)
+        {
+            if (data.WeightClass != expected)
+                failures.Add(data.ChassisID + " WeightClass expected " + expected + " got " + data.WeightClass);
+            if (data.ToTuning().WeightClass != expected)
+                failures.Add(data.ChassisID + " runtime WeightClass expected " + expected + " got " + data.ToTuning().WeightClass);
         }
 
         static void ExpectSame(List<string> failures, string chassis, string field, float actual, float expected)
@@ -446,6 +668,7 @@ namespace CinderConcern.Phase0
             return new ChassisTuning
             {
                 MaxSpeed = 8f,
+                ReverseSpeedScale = 0.65f,
                 Acceleration = 15f,
                 LegTurnRate = 90f,
                 CorrectiveStrength = 0.85f,
@@ -457,6 +680,7 @@ namespace CinderConcern.Phase0
                 FuelDuration = 3f,
                 RefillTime = 5f,
                 SpoolUpTime = 0.3f,
+                SpoolDownTime = 0.2f,
                 VerticalThrust = 24f,
                 LateralThrust = 15f,
                 HoverCeiling = 5f,
