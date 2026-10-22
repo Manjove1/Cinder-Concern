@@ -28,6 +28,9 @@ namespace CinderConcern.Phase0
         public float TorsoPitch;
         public float Fuel;
         public float Spool;
+        // Hysteresis for the back-step. ThrustYaw slews so the gate cannot flip thrust in one frame.
+        public bool Reversing;
+        public float ThrustYaw;
     }
 
     /// <summary>
@@ -37,7 +40,11 @@ namespace CinderConcern.Phase0
     public static class MechMotor
     {
         public const float Gravity = 9.81f;
-        public const float ReverseThreshold = 135f;
+        // Wish versus legs. 140° commits, and so does the 135° back-step: aim 45° with the
+        // stick fully back is 135° off the legs and must reverse. Release is only below 125°.
+        public const float ReverseEnter = 140f;
+        public const float ReverseExit = 125f;
+        public const float ReverseBackStep = 135f;
         /// Downward speed once a landing has settled. Keeps the controller in contact.
         public const float LandingRestVelocity = -2f;
         /// How quickly impact speed eases toward <see cref="LandingRestVelocity"/>, in m/s².
@@ -74,7 +81,7 @@ namespace CinderConcern.Phase0
                 return;
 
             bool jetting = jetsHeld && pose.Fuel > 0.0001f;
-            IntegrateVertical(ref pose, tuning, dt, jetting, groundedContact, heightAboveGround);
+            IntegrateVertical(ref pose, tuning, dt, jetting, jetsHeld, groundedContact, heightAboveGround);
 
             // A negative height is a missed probe: no ground, not a distance. Do not treat it as airborne-by-altitude.
             bool airborne = !groundedContact || pose.VerticalVelocity > 0.2f
@@ -82,7 +89,10 @@ namespace CinderConcern.Phase0
             Vector3 wish = FlatForward(aimYaw) * move.y + FlatRight(aimYaw) * move.x;
 
             if (airborne)
+            {
+                pose.Reversing = false;
                 StepAirborne(ref pose, tuning, overdrive, dt, wish, aimYaw);
+            }
             else
                 StepGrounded(ref pose, tuning, overdrive, dt, wish, aimYaw);
 
@@ -96,6 +106,7 @@ namespace CinderConcern.Phase0
             in ChassisTuning tuning,
             float dt,
             bool jetting,
+            bool jetsHeld,
             bool groundedContact,
             float heightAboveGround)
         {
@@ -112,7 +123,11 @@ namespace CinderConcern.Phase0
                 pose.Spool = Mathf.MoveTowards(pose.Spool, 0f, spoolStep);
             }
 
-            if (pose.Spool > 0.0001f)
+            // Supported release keeps the spool ramp. Residual thrust does not lift the capsule.
+            // Fuel-out still holds the button, so that ramp keeps its thrust.
+            if (pose.Spool > 0.0001f && groundedContact && !jetsHeld)
+                pose.VerticalVelocity = 0f;
+            else if (pose.Spool > 0.0001f)
             {
                 // Ceiling is a gravity-limited braking curve, not a wall and not a thrust fade.
                 // A missed probe is no ground, not a height to subtract.
@@ -242,20 +257,35 @@ namespace CinderConcern.Phase0
             float input = Mathf.Clamp01(wish.magnitude);
             float legRate = tuning.LegTurnRate * overdrive.LegTurn;
 
-            if (input < 0.2f)
+            const float hold = 0.2f;
+            if (input < hold)
             {
                 // Legs hold their facing. Aim is the torso's job.
-                pose.PlanarVelocity = Vector3.MoveTowards(pose.PlanarVelocity, Vector3.zero, tuning.Acceleration * dt);
+                // Depth is 0 on the threshold and 1 at rest, so the brake does not step on the crossing.
+                // Square root so a stick at 0.15 still gives up speed.
+                float depth = Mathf.Sqrt(1f - input / hold);
+                pose.PlanarVelocity = Vector3.MoveTowards(pose.PlanarVelocity, Vector3.zero, tuning.Acceleration * depth * dt);
                 return;
             }
 
             Vector3 wishDir = wish / wish.magnitude;
             float desiredYaw = Mathf.Atan2(wishDir.x, wishDir.z) * Mathf.Rad2Deg;
+            // Gap is the stick wish against the legs, not the camera-versus-legs offset.
             float gap = Mathf.Abs(Mathf.DeltaAngle(pose.LegYaw, desiredYaw));
-            if (gap > ReverseThreshold)
+            if (pose.Reversing)
             {
-                // Back-step. Legs hold facing. Deceleration is thrust against velocity. BleedHeading does not run.
-                StepReverse(ref pose, tuning, overdrive, dt, input);
+                if (gap < ReverseExit)
+                    pose.Reversing = false;
+            }
+            else if (gap > ReverseEnter || gap >= ReverseBackStep - 0.05f)
+            {
+                pose.Reversing = true;
+            }
+
+            if (pose.Reversing)
+            {
+                // Back-step. BleedHeading does not run. Legs creep; they do not circle at full rate.
+                StepReverse(ref pose, tuning, overdrive, dt, input, wishDir, legRate);
                 return;
             }
 
@@ -274,9 +304,16 @@ namespace CinderConcern.Phase0
                 thrustDir = blended.sqrMagnitude > 0.0001f ? blended.normalized : facing;
             }
 
+            thrustDir = SlewThrust(ref pose, thrustDir);
+
             float carriedSpeed = pose.PlanarVelocity.magnitude;
             pose.PlanarVelocity += thrustDir * (tuning.Acceleration * input) * dt;
-            ShedLateral(ref pose, thrustDir, tuning.MomentumRetention, dt);
+            // Drop the part perpendicular to the stick. Keep that speed on the steered direction
+            // so BleedHeading still owns the walk toward the retention floor.
+            float steered = pose.PlanarVelocity.magnitude;
+            ShedLateral(ref pose, wishDir, tuning.LateralDecayRate, dt);
+            if (steered > 0.0001f && pose.PlanarVelocity.sqrMagnitude > 0.0000001f)
+                pose.PlanarVelocity = pose.PlanarVelocity.normalized * steered;
 
             float max = tuning.MaxSpeed * overdrive.MaxSpeed;
             if (pose.PlanarVelocity.magnitude > max)
@@ -291,12 +328,20 @@ namespace CinderConcern.Phase0
             in ChassisTuning tuning,
             in OverdriveModifiers overdrive,
             float dt,
-            float input)
+            float input,
+            Vector3 wishDir,
+            float legRate)
         {
+            // Point the legs' back at the wish. 0.4× keeps this off the full corrective circle.
+            float wishYaw = Mathf.Atan2(wishDir.x, wishDir.z) * Mathf.Rad2Deg;
+            pose.LegYaw = Mathf.MoveTowardsAngle(pose.LegYaw, wishYaw + 180f, legRate * 0.4f * dt);
+
             Vector3 facing = FlatForward(pose.LegYaw);
-            Vector3 thrustDir = -facing;
+            // Thrust stays on the back of the legs, including while they creep.
+            Vector3 thrustDir = SlewThrust(ref pose, -facing);
             pose.PlanarVelocity += thrustDir * (tuning.Acceleration * input) * dt;
-            ShedLateral(ref pose, thrustDir, tuning.MomentumRetention, dt);
+            // Reverse keeps the retention-shaped decay on the thrust axis.
+            ShedLateral(ref pose, thrustDir, RetentionDecay(tuning.MomentumRetention), dt);
 
             float speed = pose.PlanarVelocity.magnitude;
             if (speed <= 0.0001f)
@@ -307,6 +352,17 @@ namespace CinderConcern.Phase0
             float limit = along < 0f ? max * Mathf.Clamp01(tuning.ReverseSpeedScale) : max;
             if (speed > limit)
                 pose.PlanarVelocity *= limit / speed;
+        }
+
+        /// <summary>
+        /// Caps the thrust-direction change at 60° per step. That keeps |new − old| ≤ 1,
+        /// so the step cannot spend more than one acceleration budget on the flip.
+        /// </summary>
+        static Vector3 SlewThrust(ref MechPose pose, Vector3 target)
+        {
+            float targetYaw = Mathf.Atan2(target.x, target.z) * Mathf.Rad2Deg;
+            pose.ThrustYaw = Mathf.MoveTowardsAngle(pose.ThrustYaw, targetYaw, 60f);
+            return FlatForward(pose.ThrustYaw);
         }
 
         static void StepAirborne(
@@ -372,11 +428,22 @@ namespace CinderConcern.Phase0
                 pose.PlanarVelocity *= next / speed;
         }
 
-        static void ShedLateral(ref MechPose pose, Vector3 thrustDir, float retention, float dt)
+        static float RetentionDecay(float retention)
         {
-            Vector3 along = Vector3.Project(pose.PlanarVelocity, thrustDir);
+            float clamped = Mathf.Clamp(retention, 0.0001f, 1f);
+            if (clamped >= 0.9999f)
+                return 0f;
+            return -Mathf.Log(clamped);
+        }
+
+        static void ShedLateral(ref MechPose pose, Vector3 axis, float decayPerSecond, float dt)
+        {
+            if (dt <= 0f || decayPerSecond <= 0f || axis.sqrMagnitude < 0.0000001f)
+                return;
+
+            Vector3 along = Vector3.Project(pose.PlanarVelocity, axis);
             Vector3 perp = pose.PlanarVelocity - along;
-            float keep = Mathf.Pow(Mathf.Clamp01(retention), dt);
+            float keep = Mathf.Exp(-decayPerSecond * dt);
             pose.PlanarVelocity = along + perp * keep;
         }
     }

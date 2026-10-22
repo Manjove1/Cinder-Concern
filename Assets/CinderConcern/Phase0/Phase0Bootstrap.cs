@@ -41,13 +41,32 @@ namespace CinderConcern.Phase0
         static ChassisData[] Order(ChassisData[] loaded)
         {
             var ordered = new List<ChassisData>();
+            var used = new bool[loaded.Length];
             for (int i = 0; i < ChassisOrder.Length; i++)
             {
+                bool found = false;
                 for (int j = 0; j < loaded.Length; j++)
                 {
-                    if (loaded[j] != null && loaded[j].ChassisID == ChassisOrder[i])
-                        ordered.Add(loaded[j]);
+                    if (loaded[j] == null || loaded[j].ChassisID != ChassisOrder[i])
+                        continue;
+
+                    ordered.Add(loaded[j]);
+                    used[j] = true;
+                    found = true;
                 }
+
+                if (!found)
+                    Debug.LogWarning("Phase 0: chassis '" + ChassisOrder[i] + "' is missing from the roster.");
+            }
+
+            for (int j = 0; j < loaded.Length; j++)
+            {
+                if (used[j] || loaded[j] == null)
+                    continue;
+
+                string id = string.IsNullOrEmpty(loaded[j].ChassisID) ? "(no id)" : loaded[j].ChassisID;
+                Debug.LogWarning("Phase 0: unknown chassis ID '" + id + "' kept in the roster.");
+                ordered.Add(loaded[j]);
             }
 
             return ordered.ToArray();

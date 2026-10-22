@@ -49,11 +49,12 @@ namespace CinderConcern.Phase0
 
             Quaternion look = Quaternion.Euler(-mech.AimPitch, mech.AimYaw, 0f);
             Vector3 pivot = focus.position + Vector3.up * pivotHeight;
-            Vector3 offset = look * new Vector3(shoulderOffset, riseOffset, -armLength);
-            Vector3 desired = pivot + ResolveCollision(pivot, offset);
+            Vector3 desired = pivot + look * new Vector3(shoulderOffset, riseOffset, -armLength);
 
             float blend = 1f - Mathf.Exp(-lagSpeed * Time.deltaTime);
-            transform.position = Vector3.Lerp(transform.position, desired, blend);
+            Vector3 lagged = Vector3.Lerp(transform.position, desired, blend);
+            // Collision is resolved against the lagged position, not the desired arm.
+            transform.position = ShortenLaggedArm(pivot, lagged);
 
             // The shoulder and rise offsets lift the camera off the aim line. Aim at a point
             // further down that line so screen centre sits on it, converge instead of parallel.
@@ -77,20 +78,23 @@ namespace CinderConcern.Phase0
             }
         }
 
-        Vector3 ResolveCollision(Vector3 pivot, Vector3 offset)
+        Vector3 ShortenLaggedArm(Vector3 pivot, Vector3 lagged)
         {
-            float distance = offset.magnitude;
+            Vector3 arm = lagged - pivot;
+            float distance = arm.magnitude;
             if (distance <= minArm)
-                return offset;
+                return lagged;
 
-            Vector3 direction = offset / distance;
-            if (Physics.SphereCast(pivot, collisionRadius, direction, out RaycastHit hit, distance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
-            {
-                float shortened = Mathf.Max(minArm, hit.distance - 0.05f);
-                return direction * shortened;
-            }
+            // The cast ends at the lagged camera. Geometry past that, including the full desired arm, is ignored.
+            Vector3 direction = arm / distance;
+            if (!Physics.SphereCast(pivot, collisionRadius, direction, out RaycastHit hit, distance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                return lagged;
 
-            return offset;
+            float cleared = Mathf.Max(minArm, hit.distance - 0.05f);
+            if (cleared >= distance)
+                return lagged;
+
+            return pivot + direction * cleared;
         }
     }
 }

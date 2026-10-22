@@ -23,14 +23,16 @@ MonoBehaviour:
   AlignmentThreshold: 20
   MomentumRetention: 0.4
   MomentumBleedRate: 800
+  LateralDecayRate: 24
   LowSpeedPivotAssist: 1.1
   TorsoTurnRate: 95
   JumpJetFuelDuration: 2
   JumpJetRefillTime: 7
   JumpJetSpoolUpTime: 0.55
   JumpJetSpoolDownTime: 0.2
-  JumpJetVerticalThrust: 1900
+  JumpJetVerticalThrust: 2400
   JumpJetLateralThrust: 1000
   JumpJetHoverCeiling: 380
   JumpJetAirControlStrength: 0.2
+  MechMeshPrefab: {fileID: 0}
   HardpointCount: 4

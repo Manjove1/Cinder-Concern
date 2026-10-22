@@ -1,4 +1,6 @@
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
 
 namespace CinderConcern.Phase0
 {
@@ -12,6 +14,8 @@ namespace CinderConcern.Phase0
         MechInput input;
         Transform muzzle;
         float cooldown;
+        bool cursorWasLocked = true;
+        bool swallowPrimary;
 
         public void Initialize(MechInput source, Transform muzzleTransform)
         {
@@ -24,11 +28,19 @@ namespace CinderConcern.Phase0
             if (input == null || muzzle == null)
                 return;
 
+            // A click that recaptures the cursor is not a shot. The hold is swallowed until release.
+            bool mouseDown = Mouse.current != null && Mouse.current.leftButton.isPressed;
+            bool mousePressed = Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame;
+            if (mousePressed && !cursorWasLocked)
+                swallowPrimary = true;
+            if (swallowPrimary && !mouseDown)
+                swallowPrimary = false;
+
             cooldown -= Time.deltaTime;
             if (cooldown > 0f)
                 return;
 
-            if (input.FirePrimary.IsPressed())
+            if (PrimaryHeld())
             {
                 Spawn(new Color(1f, 0.85f, 0.2f), primarySpeed, 0.12f);
                 cooldown = primaryInterval;
@@ -38,6 +50,28 @@ namespace CinderConcern.Phase0
                 Spawn(new Color(0.35f, 0.85f, 1f), secondarySpeed, 0.2f);
                 cooldown = secondaryInterval;
             }
+        }
+
+        void LateUpdate()
+        {
+            cursorWasLocked = Cursor.lockState == CursorLockMode.Locked;
+        }
+
+        bool PrimaryHeld()
+        {
+            if (!swallowPrimary)
+                return input.FirePrimary.IsPressed();
+
+            var controls = input.FirePrimary.controls;
+            for (int i = 0; i < controls.Count; i++)
+            {
+                if (controls[i].device is Mouse)
+                    continue;
+                if (controls[i] is ButtonControl button && button.isPressed)
+                    return true;
+            }
+
+            return false;
         }
 
         void Spawn(Color color, float speed, float scale)
@@ -77,6 +111,18 @@ namespace CinderConcern.Phase0
             if (life <= 0f)
                 Destroy(gameObject);
         }
+
+        void OnDestroy()
+        {
+            var renderer = GetComponent<Renderer>();
+            if (renderer == null)
+                return;
+
+            Material owned = renderer.sharedMaterial;
+            renderer.sharedMaterial = null;
+            if (owned != null)
+                Destroy(owned);
+        }
     }
 
     public sealed class TargetDummy : MonoBehaviour
@@ -108,8 +154,6 @@ namespace CinderConcern.Phase0
             {
                 Color color = flash > 0f ? Color.white : baseColors[i];
                 Greybox.SetColor(renderers[i], color);
-                if (flash <= 0f)
-                    baseColors[i] = baseColors[i];
             }
         }
     }

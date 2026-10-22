@@ -38,6 +38,8 @@ namespace CinderConcern.Phase0
         public float MomentumRetention = 0.62f;
         [Tooltip("uu/s². How fast planar speed moves toward the retention floor. 100 uu/s² = 1 m/s².")]
         public float MomentumBleedRate = 1200f;
+        [Tooltip("1/s. Speed perpendicular to the stick wish decays at this rate. Not a fraction of MaxSpeed.")]
+        public float LateralDecayRate = 18f;
         [Tooltip("Turn-rate multiplier while moving slower than a quarter of MaxSpeed.")]
         public float LowSpeedPivotAssist = 1.35f;
 
@@ -57,6 +59,7 @@ namespace CinderConcern.Phase0
         public float JumpJetAirControlStrength = 0.35f;
 
         [Header("Later phases")]
+        public GameObject MechMeshPrefab;
         public int HardpointCount = 3;
 
         public ChassisTuning ToTuning()
@@ -71,6 +74,7 @@ namespace CinderConcern.Phase0
                 AlignmentThreshold = AlignmentThreshold,
                 MomentumRetention = MomentumRetention,
                 MomentumBleedRate = MomentumBleedRate * UnrealUnitToMeters,
+                LateralDecayRate = LateralDecayRate,
                 LowSpeedPivotAssist = LowSpeedPivotAssist,
                 TorsoTurnRate = TorsoTurnRate,
                 WeightClass = WeightClass,
@@ -99,6 +103,8 @@ namespace CinderConcern.Phase0
         public float AlignmentThreshold;
         public float MomentumRetention;
         public float MomentumBleedRate;
+        // 1/s, NOT scaled by UnrealUnitToMeters
+        public float LateralDecayRate;
         public float LowSpeedPivotAssist;
         public float TorsoTurnRate;
         public WeightClass WeightClass;
