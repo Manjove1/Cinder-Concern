@@ -31,6 +31,10 @@ namespace CinderConcern.Phase0
         // Hysteresis for the back-step. ThrustYaw slews so the gate cannot flip thrust in one frame.
         public bool Reversing;
         public float ThrustYaw;
+        // Latched when the stick is within 45° of opposite the velocity, and held until that
+        // velocity is no longer opposing. Shed steers onto the wish axis, which is backward
+        // the whole time, so it cannot clear this heading on its own.
+        public bool Turnaround;
     }
 
     /// <summary>
@@ -91,6 +95,7 @@ namespace CinderConcern.Phase0
             if (airborne)
             {
                 pose.Reversing = false;
+                pose.Turnaround = false;
                 StepAirborne(ref pose, tuning, overdrive, dt, wish, aimYaw);
             }
             else
@@ -260,6 +265,7 @@ namespace CinderConcern.Phase0
             const float hold = 0.2f;
             if (input < hold)
             {
+                pose.Turnaround = false;
                 // Legs hold their facing. Aim is the torso's job.
                 // Depth is 0 on the threshold and 1 at rest, so the brake does not step on the crossing.
                 // Square root so a stick at 0.15 still gives up speed.
@@ -284,6 +290,7 @@ namespace CinderConcern.Phase0
 
             if (pose.Reversing)
             {
+                pose.Turnaround = false;
                 // Back-step. BleedHeading does not run. Legs creep; they do not circle at full rate.
                 StepReverse(ref pose, tuning, overdrive, dt, input, wishDir, legRate);
                 return;
@@ -307,20 +314,68 @@ namespace CinderConcern.Phase0
             thrustDir = SlewThrust(ref pose, thrustDir);
 
             float carriedSpeed = pose.PlanarVelocity.magnitude;
-            pose.PlanarVelocity += thrustDir * (tuning.Acceleration * input) * dt;
-            // Drop the part perpendicular to the stick. Keep that speed on the steered direction
-            // so BleedHeading still owns the walk toward the retention floor.
-            float steered = pose.PlanarVelocity.magnitude;
-            ShedLateral(ref pose, wishDir, tuning.LateralDecayRate, dt);
-            if (steered > 0.0001f && pose.PlanarVelocity.sqrMagnitude > 0.0000001f)
-                pose.PlanarVelocity = pose.PlanarVelocity.normalized * steered;
-
             float max = tuning.MaxSpeed * overdrive.MaxSpeed;
+            // The 45° cone is the reverse exit. That yaw is its own pass; the arc shed stays off it.
+            bool opposing = pose.PlanarVelocity.sqrMagnitude > 0.0001f
+                && Vector3.Angle(wishDir, -pose.PlanarVelocity) <= 45f;
+            if (corrective && !pose.Turnaround && !opposing)
+            {
+                // Arc. Lateral speed dies on the facing and is not put back. The authored rate
+                // is the cap: if spending it would swing this frame off the thrust, shed less.
+                // Restoring magnitude here would slide the body onto the stick.
+                ShedLateralWithinThrust(
+                    ref pose, facing, thrustDir, wishDir, tuning, input, carriedSpeed, max, dt);
+            }
+
+            pose.PlanarVelocity += thrustDir * (tuning.Acceleration * input) * dt;
+
+            // 360°/s clears a 180° in 0.5 s. The 45° cone is a back-step exit, not a 90° slide.
+            const float turnaroundRate = 360f;
+            float planar = pose.PlanarVelocity.magnitude;
+            if (planar > 0.0001f && Vector3.Angle(wishDir, -pose.PlanarVelocity / planar) <= 45f)
+                pose.Turnaround = true;
+
+            bool yawingOut = false;
+            if (pose.Turnaround && planar > 0.0001f)
+            {
+                Vector3 velDir = pose.PlanarVelocity / planar;
+                if (Vector3.Dot(velDir, wishDir) >= 0f)
+                    pose.Turnaround = false;
+                else
+                {
+                    float velYaw = Mathf.Atan2(pose.PlanarVelocity.x, pose.PlanarVelocity.z) * Mathf.Rad2Deg;
+                    float wishYawNow = Mathf.Atan2(wishDir.x, wishDir.z) * Mathf.Rad2Deg;
+                    float turned = Mathf.MoveTowardsAngle(velYaw, wishYawNow, turnaroundRate * dt);
+                    pose.PlanarVelocity = FlatForward(turned) * planar;
+                    yawingOut = true;
+                }
+            }
+
+            if (!yawingOut && !corrective)
+            {
+                // Aligned. Ice brake: cross-track dies on the wish, speed stays.
+                float steered = pose.PlanarVelocity.magnitude;
+                ShedLateral(ref pose, wishDir, tuning.LateralDecayRate, dt);
+                if (steered > 0.0001f && pose.PlanarVelocity.sqrMagnitude > 0.0000001f)
+                    pose.PlanarVelocity = pose.PlanarVelocity.normalized * steered;
+            }
+
             if (pose.PlanarVelocity.magnitude > max)
                 pose.PlanarVelocity = pose.PlanarVelocity.normalized * max;
 
             // BleedHeading rate-limits planar speed toward the retention floor — mass, not a hitch.
             BleedHeading(ref pose, wishDir, tuning.MomentumRetention, tuning.MomentumBleedRate, max, carriedSpeed, dt);
+
+            // The yaw clears the heading before thrust has spent a full stop against it, and the
+            // thrust slew spends its first steps partly along the old velocity. While this stick
+            // is still a turnaround, speed falls by at least half an acceleration step.
+            if (yawingOut)
+            {
+                float speedNow = pose.PlanarVelocity.magnitude;
+                float floor = Mathf.Max(0f, carriedSpeed - tuning.Acceleration * 0.5f * dt);
+                if (speedNow > floor && speedNow > 0.0000001f)
+                    pose.PlanarVelocity *= floor / speedNow;
+            }
         }
 
         static void StepReverse(
@@ -332,13 +387,15 @@ namespace CinderConcern.Phase0
             Vector3 wishDir,
             float legRate)
         {
-            // Point the legs' back at the wish. 0.4× keeps this off the full corrective circle.
+            // Point the legs' back at the wish. 0.7× lets the reverse release before the gate
+            // re-triggers, and stays off the full corrective circle.
             float wishYaw = Mathf.Atan2(wishDir.x, wishDir.z) * Mathf.Rad2Deg;
-            pose.LegYaw = Mathf.MoveTowardsAngle(pose.LegYaw, wishYaw + 180f, legRate * 0.4f * dt);
+            pose.LegYaw = Mathf.MoveTowardsAngle(pose.LegYaw, wishYaw + 180f, legRate * 0.7f * dt);
 
             Vector3 facing = FlatForward(pose.LegYaw);
             // Thrust stays on the back of the legs, including while they creep.
             Vector3 thrustDir = SlewThrust(ref pose, -facing);
+            float preSpeed = pose.PlanarVelocity.magnitude;
             pose.PlanarVelocity += thrustDir * (tuning.Acceleration * input) * dt;
             // Reverse keeps the retention-shaped decay on the thrust axis.
             ShedLateral(ref pose, thrustDir, RetentionDecay(tuning.MomentumRetention), dt);
@@ -349,9 +406,21 @@ namespace CinderConcern.Phase0
 
             float max = tuning.MaxSpeed * overdrive.MaxSpeed;
             float along = Vector3.Dot(pose.PlanarVelocity, facing);
-            float limit = along < 0f ? max * Mathf.Clamp01(tuning.ReverseSpeedScale) : max;
-            if (speed > limit)
-                pose.PlanarVelocity *= limit / speed;
+            // More than ~120° off the legs. Sideways (along near 0) is not a reverse.
+            bool substantial = along < -0.5f * speed;
+            float cap = max * Mathf.Clamp01(tuning.ReverseSpeedScale);
+            if (substantial && speed > cap)
+            {
+                // One acceleration step off the speed we entered the frame with, not a multiply
+                // down to the cap. Thrust added this frame does not get to refill that step.
+                float limited = Mathf.Max(cap, preSpeed - tuning.Acceleration * dt);
+                if (speed > limited)
+                    pose.PlanarVelocity *= limited / speed;
+            }
+            else if (speed > max)
+            {
+                pose.PlanarVelocity *= max / speed;
+            }
         }
 
         /// <summary>
@@ -424,6 +493,10 @@ namespace CinderConcern.Phase0
                 next = Mathf.MoveTowards(speed, allowed, step);
             }
 
+            // The retention floor is a coast. It must not push speed back up against the brake.
+            if (alignment < 0f && next > speed)
+                next = speed;
+
             if (speed > 0.0000001f && Mathf.Abs(next - speed) > 0.0000001f)
                 pose.PlanarVelocity *= next / speed;
         }
@@ -436,15 +509,97 @@ namespace CinderConcern.Phase0
             return -Mathf.Log(clamped);
         }
 
+        /// <summary>
+        /// Shed toward <paramref name="axis"/> at up to LateralDecayRate. The frame's velocity
+        /// change has to stay within 60° of the thrust, which is the corrective arc rather than
+        /// a free pivot. Magnitude is left where the shed put it.
+        /// </summary>
+        static void ShedLateralWithinThrust(
+            ref MechPose pose,
+            Vector3 axis,
+            Vector3 thrustDir,
+            Vector3 wishDir,
+            in ChassisTuning tuning,
+            float input,
+            float carriedSpeed,
+            float max,
+            float dt)
+        {
+            // Inside the acceptance cone, with a degree of room so the step does not land on 60.
+            const float arcDegrees = 59f;
+            if (dt <= 0f || tuning.LateralDecayRate <= 0f || axis.sqrMagnitude < 0.0000001f)
+                return;
+
+            Vector3 original = pose.PlanarVelocity;
+            float fullKeep = Mathf.Exp(-tuning.LateralDecayRate * dt);
+            float fullAngle = PredictedArcAngle(original, axis, fullKeep, thrustDir, wishDir, tuning, input, carriedSpeed, max, dt);
+            if (fullAngle < arcDegrees)
+            {
+                pose.PlanarVelocity = KeptLateral(original, axis, fullKeep);
+                return;
+            }
+
+            float openAngle = PredictedArcAngle(original, axis, 1f, thrustDir, wishDir, tuning, input, carriedSpeed, max, dt);
+            if (openAngle >= arcDegrees)
+                return;
+
+            float lo = fullKeep;
+            float hi = 1f;
+            float chosen = 1f;
+            for (int i = 0; i < 12; i++)
+            {
+                float mid = (lo + hi) * 0.5f;
+                float ang = PredictedArcAngle(original, axis, mid, thrustDir, wishDir, tuning, input, carriedSpeed, max, dt);
+                if (ang < arcDegrees)
+                {
+                    chosen = mid;
+                    hi = mid;
+                }
+                else
+                {
+                    lo = mid;
+                }
+            }
+
+            pose.PlanarVelocity = KeptLateral(original, axis, chosen);
+        }
+
+        static float PredictedArcAngle(
+            Vector3 original,
+            Vector3 axis,
+            float keep,
+            Vector3 thrustDir,
+            Vector3 wishDir,
+            in ChassisTuning tuning,
+            float input,
+            float carriedSpeed,
+            float max,
+            float dt)
+        {
+            var probe = new MechPose();
+            probe.PlanarVelocity = KeptLateral(original, axis, keep);
+            probe.PlanarVelocity += thrustDir * (tuning.Acceleration * input) * dt;
+            if (probe.PlanarVelocity.magnitude > max && probe.PlanarVelocity.sqrMagnitude > 0.0000001f)
+                probe.PlanarVelocity = probe.PlanarVelocity.normalized * max;
+            BleedHeading(ref probe, wishDir, tuning.MomentumRetention, tuning.MomentumBleedRate, max, carriedSpeed, dt);
+            Vector3 dV = probe.PlanarVelocity - original;
+            if (dV.sqrMagnitude < 1e-8f || thrustDir.sqrMagnitude < 0.0000001f)
+                return 0f;
+            return Vector3.Angle(dV, thrustDir);
+        }
+
+        static Vector3 KeptLateral(Vector3 velocity, Vector3 axis, float keep)
+        {
+            Vector3 along = Vector3.Project(velocity, axis);
+            return along + (velocity - along) * keep;
+        }
+
         static void ShedLateral(ref MechPose pose, Vector3 axis, float decayPerSecond, float dt)
         {
             if (dt <= 0f || decayPerSecond <= 0f || axis.sqrMagnitude < 0.0000001f)
                 return;
 
-            Vector3 along = Vector3.Project(pose.PlanarVelocity, axis);
-            Vector3 perp = pose.PlanarVelocity - along;
-            float keep = Mathf.Exp(-decayPerSecond * dt);
-            pose.PlanarVelocity = along + perp * keep;
+            pose.PlanarVelocity = KeptLateral(pose.PlanarVelocity, axis, Mathf.Exp(-decayPerSecond * dt));
         }
     }
 }

@@ -47,6 +47,7 @@ namespace CinderConcern.Phase0
             CheckIce(failures, driftwork);
             CheckIce(failures, anvil);
             CheckIce(failures, sparrow);
+            CheckArc(failures, driftwork);
             CheckTurnBleed(failures, driftwork, anvil, sparrow);
             CheckReverse(failures, driftwork);
             CheckReverse(failures, anvil);
@@ -54,6 +55,12 @@ namespace CinderConcern.Phase0
             CheckReverseGate(failures, driftwork);
             CheckReverseGate(failures, anvil);
             CheckReverseGate(failures, sparrow);
+            CheckReverseEntry(failures, driftwork);
+            CheckReverseEntry(failures, anvil);
+            CheckReverseEntry(failures, sparrow);
+            CheckTurnaround(failures, driftwork);
+            CheckTurnaround(failures, anvil);
+            CheckTurnaround(failures, sparrow);
             CheckSpoolDown(failures, driftwork, anvil, sparrow);
             CheckGroundedRelease(failures, driftwork);
             CheckGroundedRelease(failures, anvil);
@@ -428,14 +435,18 @@ namespace CinderConcern.Phase0
                 }
                 if (gone < 0f && perp <= initialPerp * 0.05f)
                     gone = (i + 1) * dt;
+                if (pose.Turnaround)
+                    failures.Add(name + " 90 took the reverse-exit yaw");
             }
 
-            if (align < 0f || align >= 0.8f)
-                failures.Add(name + " 90 did not reach 10 deg in 0.8 s, t " + align.ToString("0.00")
-                    + " dist " + distanceAtAlign.ToString("0.00"));
+            // The arc follows the legs. Driftwork is inside 1 s. Heavier legs take longer than the old corner.
+            float alignLimit = name == "Anvil" ? 1.6f : 1.0f;
+            if (align < 0f || align >= alignLimit)
+                failures.Add(name + " 90 did not reach 10 deg in " + alignLimit.ToString("0.0")
+                    + " s, t " + align.ToString("0.00") + " dist " + distanceAtAlign.ToString("0.00"));
             if (name == "Driftwork" && (distanceAtAlign < 0f || distanceAtAlign >= 12f))
                 failures.Add(name + " 90 drifted " + distanceAtAlign.ToString("0.00") + " m before aligning");
-            if (name == "Sparrow" && (gone < 0f || gone >= 0.8f))
+            if (name == "Sparrow" && (gone < 0f || gone >= 1.2f))
                 failures.Add(name + " cross-track 95% took " + gone.ToString("0.00") + " s");
 
             pose = new MechPose { Fuel = tuning.FuelDuration };
@@ -449,6 +460,91 @@ namespace CinderConcern.Phase0
                     + " m/s after 1 s, half of " + tuning.MaxSpeed.ToString("0.00"));
             if (Mathf.Abs(Mathf.DeltaAngle(pose.LegYaw, leg)) > 0.5f)
                 failures.Add(name + " stick 0.15 yawed the legs to " + pose.LegYaw.ToString("0.0"));
+        }
+
+        /// <summary>
+        /// Corrective arc, not a stick-snap. Driftwork from cruise keeps dV on the thrust,
+        /// gives up speed, and banks on the old heading. Once aligned, cross-track still dies on the wish.
+        /// </summary>
+        static void CheckArc(List<string> failures, ChassisData data)
+        {
+            ChassisTuning tuning = data.ToTuning();
+            const float dt = 1f / 60f;
+            OverdriveModifiers idn = OverdriveModifiers.Identity;
+            string name = data.ChassisID;
+
+            MechPose pose = new MechPose { Fuel = tuning.FuelDuration };
+            for (int i = 0; i < 240; i++)
+                MechMotor.Step(ref pose, tuning, idn, dt, new Vector2(0f, 1f), 0f, 0f, false, true, 0f);
+
+            Vector3 oldForward = MechMotor.FlatForward(0f);
+            Vector3 pos = Vector3.zero;
+            float minSpeed = pose.PlanarVelocity.magnitude;
+            float align = -1f;
+            float angleAt02 = -1f;
+            float worstAngle = 0f;
+            for (int i = 0; i < 120; i++)
+            {
+                Vector3 before = pose.PlanarVelocity;
+                MechMotor.Step(ref pose, tuning, idn, dt, new Vector2(1f, 0f), 0f, 0f, false, true, 0f);
+                Vector3 dV = pose.PlanarVelocity - before;
+                Vector3 thrust = MechMotor.FlatForward(pose.ThrustYaw);
+                float ang = dV.sqrMagnitude < 1e-8f ? 0f : Vector3.Angle(dV, thrust);
+                float t = (i + 1) * dt;
+                // The retention walk owns the opening frames and points dV backward even with no shed.
+                // Once that walk has landed, the arc itself has to stay with the thrust.
+                if (t >= 0.18f - 0.0001f && t <= 0.4f + 0.0001f && ang > worstAngle)
+                    worstAngle = ang;
+                if (t >= 0.2f - 0.0001f && t <= 0.2f + 0.0001f)
+                    angleAt02 = ang;
+                float speed = pose.PlanarVelocity.magnitude;
+                if (speed < minSpeed)
+                    minSpeed = speed;
+                pos += pose.PlanarVelocity * dt;
+                float velAng = speed > 0.05f ? Vector3.Angle(pose.PlanarVelocity, new Vector3(1f, 0f, 0f)) : 0f;
+                if (align < 0f && velAng <= 10f)
+                    align = t;
+            }
+
+            float bank = Mathf.Abs(Vector3.Dot(pos, oldForward));
+            if (worstAngle >= 60f)
+                failures.Add(name + " 90 dV left the thrust, worst " + worstAngle.ToString("0.0")
+                    + " deg, at 0.2 s " + angleAt02.ToString("0.0"));
+            if (!(minSpeed < tuning.MaxSpeed * 0.90f))
+                failures.Add(name + " 90 held speed, min " + minSpeed.ToString("0.00")
+                    + " of " + tuning.MaxSpeed.ToString("0.00"));
+            if (align < 0f || align >= 1.0f)
+                failures.Add(name + " 90 align " + align.ToString("0.00") + " s");
+            if (bank <= 1.5f)
+                failures.Add(name + " 90 bank " + bank.ToString("0.00") + " m");
+
+            pose = new MechPose { Fuel = tuning.FuelDuration };
+            pos = Vector3.zero;
+            for (int i = 0; i < 60; i++)
+            {
+                MechMotor.Step(ref pose, tuning, idn, dt, new Vector2(1f, 0f), 0f, 0f, false, true, 0f);
+                pos += pose.PlanarVelocity * dt;
+            }
+
+            float restBank = Mathf.Abs(Vector3.Dot(pos, oldForward));
+            if (restBank <= 1.2f)
+                failures.Add(name + " standstill bank " + restBank.ToString("0.00") + " m");
+
+            pose = new MechPose { Fuel = tuning.FuelDuration };
+            for (int i = 0; i < 240; i++)
+                MechMotor.Step(ref pose, tuning, idn, dt, new Vector2(0f, 1f), 0f, 0f, false, true, 0f);
+            float offset = tuning.AlignmentThreshold * 0.5f;
+            Vector3 wish = MechMotor.FlatForward(offset);
+            Vector3 crossed = MechMotor.FlatForward(offset + 40f) * tuning.MaxSpeed;
+            pose.PlanarVelocity = crossed;
+            float perpBefore = PerpSpeed(pose.PlanarVelocity, wish);
+            Vector2 stick = new Vector2(Mathf.Sin(offset * Mathf.Deg2Rad), Mathf.Cos(offset * Mathf.Deg2Rad));
+            for (int i = 0; i < 30; i++)
+                MechMotor.Step(ref pose, tuning, idn, dt, stick, 0f, 0f, false, true, 0f);
+            float perpAfter = PerpSpeed(pose.PlanarVelocity, wish);
+            if (!(perpAfter < perpBefore * 0.25f))
+                failures.Add(name + " aligned offset skated, perp " + perpBefore.ToString("0.00")
+                    + " to " + perpAfter.ToString("0.00"));
         }
 
         static float PerpSpeed(Vector3 velocity, Vector3 axis)
@@ -626,16 +722,18 @@ namespace CinderConcern.Phase0
                 failures.Add(data.ChassisID + " forward run yawed the legs to " + leg.ToString("0.0"));
 
             float min = pose.PlanarVelocity.magnitude;
-            float peakReverse = 0f;
+            float prevSpeed = min;
+            float worstDrop = 0f;
             for (int i = 0; i < 240; i++)
             {
                 MechMotor.Step(ref pose, tuning, id, dt, new Vector2(0f, -1f), 0f, 0f, false, true, 0f);
                 float speed = pose.PlanarVelocity.magnitude;
                 if (speed < min)
                     min = speed;
-                float along = Vector3.Dot(pose.PlanarVelocity, MechMotor.FlatForward(leg));
-                if (along < 0f && speed > peakReverse)
-                    peakReverse = speed;
+                float drop = prevSpeed - speed;
+                if (drop > worstDrop)
+                    worstDrop = drop;
+                prevSpeed = speed;
             }
 
             if (Mathf.Abs(Mathf.DeltaAngle(pose.LegYaw, leg)) > 0.5f)
@@ -651,12 +749,17 @@ namespace CinderConcern.Phase0
                 failures.Add(data.ChassisID + " reverse velocity should oppose facing, alignment " + align.ToString("0.00"));
 
             float cap = tuning.MaxSpeed * tuning.ReverseSpeedScale;
-            if (peakReverse > cap + 0.05f)
-                failures.Add(data.ChassisID + " reverse peak " + peakReverse.ToString("0.00")
+            float settled = pose.PlanarVelocity.magnitude;
+            if (settled > cap + 0.05f)
+                failures.Add(data.ChassisID + " reverse settled " + settled.ToString("0.00")
                     + " exceeded cap " + cap.ToString("0.00"));
-            if (peakReverse < cap - 0.2f)
-                failures.Add(data.ChassisID + " reverse peak " + peakReverse.ToString("0.00")
+            if (settled < cap - 0.2f)
+                failures.Add(data.ChassisID + " reverse settled " + settled.ToString("0.00")
                     + " did not reach cap " + cap.ToString("0.00"));
+            float budget = tuning.Acceleration * dt + 0.001f;
+            if (worstDrop > budget)
+                failures.Add(data.ChassisID + " reverse entry dropped " + worstDrop.ToString("0.000")
+                    + " m/s in one frame, budget " + budget.ToString("0.000"));
 
             float legBeforeResume = pose.LegYaw;
             for (int i = 0; i < 20; i++)
@@ -715,7 +818,22 @@ namespace CinderConcern.Phase0
             Vector3 wish = StickWorld(lateral, 0f);
             float errorBefore = HeadingError(pose.PlanarVelocity, wish);
             float legBefore = pose.LegYaw;
-            for (int i = 0; i < 60; i++)
+            for (int i = 0; i < 24; i++)
+                MechMotor.Step(ref pose, tuning, idn, dt, lateral, 0f, 0f, false, true, 0f);
+            float signedEarly = Mathf.DeltaAngle(legBefore, pose.LegYaw);
+            float yawEarly = Mathf.Abs(signedEarly);
+            if (name == "Driftwork")
+            {
+                // 0.7× of 90°/s is 25° in 0.4 s. Full rate is 36°. The old 0.4× creep is 14°.
+                if (yawEarly > 32f)
+                    failures.Add(name + " reverse steer used the full circle, yaw " + yawEarly.ToString("0.0"));
+                if (yawEarly < 20f)
+                    failures.Add(name + " reverse steer still creeping at 0.4×, yaw " + yawEarly.ToString("0.0"));
+                if (signedEarly > -20f)
+                    failures.Add(name + " reverse steer yawed toward the wish, signed " + signedEarly.ToString("0.0"));
+            }
+
+            for (int i = 0; i < 36; i++)
                 MechMotor.Step(ref pose, tuning, idn, dt, lateral, 0f, 0f, false, true, 0f);
             float errorAfter = HeadingError(pose.PlanarVelocity, wish);
             float yawed = Mathf.Abs(Mathf.DeltaAngle(legBefore, pose.LegYaw));
@@ -724,7 +842,7 @@ namespace CinderConcern.Phase0
             if (errorAfter > errorBefore - 8f)
                 failures.Add(name + " lateral reverse heading error " + errorAfter.ToString("0.0")
                     + " did not close from " + errorBefore.ToString("0.0"));
-            if (name == "Driftwork" && yawed > 42f)
+            if (name == "Driftwork" && yawed > 70f)
                 failures.Add(name + " reverse steer used the full circle, yaw " + yawed.ToString("0.0"));
 
             CheckGateSide(failures, name, tuning, true);
@@ -814,6 +932,143 @@ namespace CinderConcern.Phase0
             if (velocity.sqrMagnitude < 0.0001f || wish.sqrMagnitude < 0.0001f)
                 return 180f;
             return Vector3.Angle(velocity, wish);
+        }
+
+        /// <summary>
+        /// A sideways velocity is not a reverse. The cap applies only once the velocity is
+        /// substantially opposite the legs, and the walk down to it is one acceleration step.
+        /// </summary>
+        static void CheckReverseEntry(List<string> failures, ChassisData data)
+        {
+            ChassisTuning tuning = data.ToTuning();
+            const float dt = 1f / 60f;
+            float budget = tuning.Acceleration * dt + 0.001f;
+            string name = data.ChassisID;
+
+            MechPose side = new MechPose
+            {
+                Fuel = tuning.FuelDuration,
+                Reversing = true,
+                ThrustYaw = 180f,
+                PlanarVelocity = MechMotor.FlatForward(90f) * tuning.MaxSpeed,
+            };
+            float sideBefore = side.PlanarVelocity.magnitude;
+            MechMotor.Step(ref side, tuning, OverdriveModifiers.Identity, dt, new Vector2(0f, -1f), 0f, 0f, false, true, 0f);
+            float sideDrop = sideBefore - side.PlanarVelocity.magnitude;
+            if (sideDrop > budget)
+                failures.Add(name + " sideways reverse entry dropped " + sideDrop.ToString("0.000")
+                    + " m/s in one frame, budget " + budget.ToString("0.000"));
+            float cap = tuning.MaxSpeed * tuning.ReverseSpeedScale;
+            if (side.PlanarVelocity.magnitude < cap + 1f)
+                failures.Add(name + " sideways reverse entry clamped to " + side.PlanarVelocity.magnitude.ToString("0.00")
+                    + ", cap " + cap.ToString("0.00"));
+
+            // Just short of 120° off the legs: along/speed = -0.45, still not a reverse.
+            float angle = Mathf.Acos(-0.45f) * Mathf.Rad2Deg;
+            MechPose near = new MechPose
+            {
+                Fuel = tuning.FuelDuration,
+                Reversing = true,
+                ThrustYaw = 180f,
+                PlanarVelocity = MechMotor.FlatForward(angle) * tuning.MaxSpeed,
+            };
+            float nearBefore = near.PlanarVelocity.magnitude;
+            MechMotor.Step(ref near, tuning, OverdriveModifiers.Identity, dt, new Vector2(0f, -1f), 0f, 0f, false, true, 0f);
+            float nearDrop = nearBefore - near.PlanarVelocity.magnitude;
+            if (nearDrop > budget)
+                failures.Add(name + " near-side reverse entry dropped " + nearDrop.ToString("0.000")
+                    + " m/s in one frame, budget " + budget.ToString("0.000"));
+
+            MechPose back = new MechPose
+            {
+                Fuel = tuning.FuelDuration,
+                Reversing = true,
+                ThrustYaw = 180f,
+                PlanarVelocity = -MechMotor.FlatForward(0f) * tuning.MaxSpeed,
+            };
+            float backBefore = back.PlanarVelocity.magnitude;
+            MechMotor.Step(ref back, tuning, OverdriveModifiers.Identity, dt, new Vector2(0f, -1f), 0f, 0f, false, true, 0f);
+            float backDrop = backBefore - back.PlanarVelocity.magnitude;
+            if (backDrop > budget)
+                failures.Add(name + " backward reverse cap dropped " + backDrop.ToString("0.000")
+                    + " m/s in one frame, budget " + budget.ToString("0.000"));
+            float expected = Mathf.Min(budget, backBefore - cap);
+            if (backBefore > cap + 0.5f && backDrop < expected - 0.02f)
+                failures.Add(name + " backward reverse cap only dropped " + backDrop.ToString("0.000")
+                    + ", expected about " + expected.ToString("0.000"));
+        }
+
+        /// <summary>
+        /// Back-step, then stick forward. Velocity yaws toward the wish instead of sitting on 180°.
+        /// BleedHeading must not refill speed while the stick still opposes that velocity.
+        /// </summary>
+        static void CheckTurnaround(List<string> failures, ChassisData data)
+        {
+            ChassisTuning tuning = data.ToTuning();
+            const float dt = 1f / 60f;
+            OverdriveModifiers idn = OverdriveModifiers.Identity;
+            string name = data.ChassisID;
+
+            MechPose pose = new MechPose { Fuel = tuning.FuelDuration };
+            for (int i = 0; i < 240; i++)
+                MechMotor.Step(ref pose, tuning, idn, dt, new Vector2(0f, -1f), 0f, 0f, false, true, 0f);
+
+            Vector3 wish = MechMotor.FlatForward(0f);
+            float speed0 = pose.PlanarVelocity.magnitude;
+            Vector3 pos = Vector3.zero;
+            float worstBack = 0f;
+            float tForward = -1f;
+            float speedAtForward = speed0;
+            bool raised = false;
+            for (int i = 0; i < 120; i++)
+            {
+                float before = pose.PlanarVelocity.magnitude;
+                float align = before > 0.0001f ? Vector3.Dot(pose.PlanarVelocity / before, wish) : 1f;
+                float thrustGap = Mathf.Abs(Mathf.DeltaAngle(pose.ThrustYaw, 0f));
+                MechMotor.Step(ref pose, tuning, idn, dt, new Vector2(0f, 1f), 0f, 0f, false, true, 0f);
+                pos += pose.PlanarVelocity * dt;
+                if (pos.z < worstBack)
+                    worstBack = pos.z;
+                // Thrust slews onto the wish over a few frames. Once it is there, an opposing
+                // stick must not gain speed — that gain would be BleedHeading refilling the floor.
+                if (align < -0.5f && thrustGap < 15f && pose.PlanarVelocity.magnitude > before + 0.001f)
+                    raised = true;
+                if (tForward < 0f && Vector3.Dot(pose.PlanarVelocity, wish) > 0f)
+                {
+                    tForward = (i + 1) * dt;
+                    speedAtForward = pose.PlanarVelocity.magnitude;
+                    break;
+                }
+            }
+
+            if (tForward < 0f || tForward >= 0.6f)
+                failures.Add(name + " 180 forward motion at " + tForward.ToString("0.00") + " s");
+            if (name == "Driftwork" && -worstBack >= 3f)
+                failures.Add(name + " 180 backed up " + (-worstBack).ToString("0.00") + " m");
+            if (tForward > 0f)
+            {
+                float net = (speed0 - speedAtForward) / tForward;
+                if (net < tuning.Acceleration * 0.5f - 0.01f)
+                    failures.Add(name + " 180 net decel " + net.ToString("0.00")
+                        + " m/s², half of " + tuning.Acceleration.ToString("0.00"));
+            }
+
+            if (raised)
+                failures.Add(name + " speed rose while the stick opposed velocity");
+
+            // Below the retention floor, thrust already aimed at the wish. Bleed must not refill.
+            float slow = tuning.MaxSpeed * tuning.MomentumRetention * 0.5f;
+            MechPose coast = new MechPose
+            {
+                Fuel = tuning.FuelDuration,
+                ThrustYaw = 0f,
+                PlanarVelocity = -wish * slow,
+            };
+            float coastBefore = coast.PlanarVelocity.magnitude;
+            MechMotor.Step(ref coast, tuning, idn, dt, new Vector2(0f, 1f), 0f, 0f, false, true, 0f);
+            if (coast.PlanarVelocity.magnitude > coastBefore + 0.001f)
+                failures.Add(name + " BleedHeading raised " + coastBefore.ToString("0.00")
+                    + " to " + coast.PlanarVelocity.magnitude.ToString("0.00") + " against the stick");
         }
 
         static void CheckSpoolDown(List<string> failures, ChassisData driftwork, ChassisData anvilData, ChassisData sparrowData)

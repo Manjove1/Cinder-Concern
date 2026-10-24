@@ -57,7 +57,7 @@ public static class ReverseProbe
         sb.AppendLine(string.Format(
             "Driftwork: MaxSpeed {0} m/s   ReverseSpeedScale {1}   reverse cap {2} m/s   LegTurnRate {3}   CorrectiveStrength {4}   ReverseThreshold {5} deg",
             N(t.MaxSpeed), N(t.ReverseSpeedScale), N(t.MaxSpeed * t.ReverseSpeedScale),
-            N(t.LegTurnRate), N(t.CorrectiveStrength), N(MechMotor.ReverseThreshold)));
+            N(t.LegTurnRate), N(t.CorrectiveStrength), N(MechMotor.ReverseEnter)));
 
         // ---------------------------------------------------------------- T1
         sb.AppendLine();
@@ -69,7 +69,7 @@ public static class ReverseProbe
             MechPose p = Run(t, 0f, new Vector2(0f, -1f), a, 90);
             Vector3 v = p.PlanarVelocity;
             float along = Vector3.Dot(v, MechMotor.FlatForward(0f));
-            string mode = p.LegYaw == 0f && along < 0f ? "BACKSTEP"
+            string mode = p.Reversing ? "BACKSTEP"
                 : (Vector3.Dot(v.normalized, MechMotor.FlatForward(0f)) > 0f ? "FORWARD" : "mixed");
             sb.AppendLine(string.Format("{0,6}  {1,9}  {2,9}  {3,10}  {4,13}  {5,6}   {6}",
                 a, N1(gap), N1(Mathf.DeltaAngle(0f, p.LegYaw)), YawOf(v), N(along), N(v.magnitude), mode));
@@ -90,7 +90,7 @@ public static class ReverseProbe
             Vector3 stickDir = Wish(move, 0f).normalized;
             float err = v.sqrMagnitude < 0.000001f ? 0f : Vector3.Angle(v.normalized, stickDir);
             float along = Vector3.Dot(v, MechMotor.FlatForward(0f));
-            string mode = p.LegYaw == 0f && along < 0f ? "BACKSTEP"
+            string mode = p.Reversing ? "BACKSTEP"
                 : (v.sqrMagnitude > 0.000001f && Vector3.Dot(v.normalized, MechMotor.FlatForward(0f)) > 0f ? "FORWARD" : "mixed");
             sb.AppendLine(string.Format("{0,6}  {1,8}  {2,9}  {3,9}  {4,10}  {5,12}  {6,6}   {7}",
                 N(xs[i]), YawOf(stickDir), N1(gap), N1(Mathf.DeltaAngle(0f, p.LegYaw)),
@@ -149,14 +149,14 @@ public static class ReverseProbe
 
         // ---------------------------------------------------------------- T5
         sb.AppendLine();
-        sb.AppendLine("--- T5: thrust direction either side of the 135 deg gate (legs 0 deg) ---");
+        sb.AppendLine("--- T5: thrust direction either side of the gate band (Enter 140 / BackStep 135 / Exit 125) ---");
         sb.AppendLine("gap   thrustDirYaw   dot(thrust, legFacing)   reading");
         for (int g = 130; g <= 140; g += 1)
         {
             Vector3 wishDir = MechMotor.FlatForward(g);
             Vector3 facing = MechMotor.FlatForward(0f);
             Vector3 blended = Vector3.Lerp(wishDir, facing, Mathf.Clamp01(t.CorrectiveStrength));
-            Vector3 thrust = g > MechMotor.ReverseThreshold
+            Vector3 thrust = (g > MechMotor.ReverseEnter || g >= MechMotor.ReverseBackStep - 0.05f)
                 ? -facing
                 : (blended.sqrMagnitude > 0.0001f ? blended.normalized : facing);
             float dot = Vector3.Dot(thrust, facing);
@@ -178,7 +178,7 @@ public static class ReverseProbe
                 MechPose p = Run(c, 0f, new Vector2(0f, -1f), aims[i], 120);
                 Vector3 v = p.PlanarVelocity;
                 float along = Vector3.Dot(v, MechMotor.FlatForward(0f));
-                string mode = p.LegYaw == 0f && along < 0f ? "BACKSTEP"
+                string mode = p.Reversing ? "BACKSTEP"
                     : (v.sqrMagnitude > 0.000001f && Vector3.Dot(v.normalized, MechMotor.FlatForward(0f)) > 0f ? "FORWARD" : "mixed");
                 sb.AppendLine(string.Format("{0,-10} {1,3}  {2,4}  {3,9}  {4,10}  {5,13}  {6,5}  {7}",
                     id, N1(aims[i]), N1(gap), N1(Mathf.DeltaAngle(0f, p.LegYaw)), YawOf(v), N(along), N(v.magnitude), mode));
