@@ -10,6 +10,9 @@ namespace CinderConcern.Phase1
         Transform muzzle;
         Camera view;
         bool dead;
+        string deathMessage = "Destroyed. Retrying...";
+
+        public bool ShowReticle = true;
         EnemyMechController[] enemies = System.Array.Empty<EnemyMechController>();
 
         public void Initialize(HeatSystem heatSource, MechHealth healthSource, TargetingComponent targetingSource, Transform muzzleTransform)
@@ -23,7 +26,13 @@ namespace CinderConcern.Phase1
 
         public void NotifyDeath()
         {
+            NotifyDeath("Destroyed. Retrying...");
+        }
+
+        public void NotifyDeath(string message)
+        {
             dead = true;
+            deathMessage = message;
         }
 
         void Update()
@@ -39,7 +48,7 @@ namespace CinderConcern.Phase1
             DrawEnemies();
             if (dead)
                 DrawDeath();
-            else
+            else if (ShowReticle)
                 DrawReticle();
         }
 
@@ -124,8 +133,9 @@ namespace CinderConcern.Phase1
 
                 float x = screen.x - 40f;
                 float y = Screen.height - screen.y;
-                string text = enemy.State + "  " + enemy.Health.Hp.ToString("0");
-                GUI.Label(new Rect(x, y, 140f, 18f), text);
+                string who = enemy.Archetype == EnemyArchetype.Generic ? enemy.State.ToString() : enemy.name;
+                string text = who + "  " + enemy.State + "  " + enemy.Health.Hp.ToString("0");
+                GUI.Label(new Rect(x, y, 260f, 18f), text);
                 Bar(x, y + 16f, 80f, 6f, enemy.Health.Fraction, new Color(0.85f, 0.3f, 0.22f));
             }
         }
@@ -136,7 +146,10 @@ namespace CinderConcern.Phase1
             float height = 32f;
             float x = (Screen.width - width) * 0.5f;
             float y = (Screen.height - height) * 0.5f;
-            GUI.Label(new Rect(x, y, width, height), "Destroyed. Retrying...");
+            if (string.IsNullOrEmpty(deathMessage))
+                return;
+
+            GUI.Label(new Rect(x, y, width, height), deathMessage);
         }
 
         static void Cross(float x, float y, Color color)

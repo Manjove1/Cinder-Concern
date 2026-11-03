@@ -13,6 +13,9 @@ namespace CinderConcern.Phase1
         public bool Overheated { get; private set; }
         public bool CanFire => !Overheated;
 
+        /// <summary>1 leaves the locked +8 / +15 costs alone. Heat Interference raises it.</summary>
+        public float GenerationScale = 1f;
+
         bool spentThisFrame;
 
         public bool TrySpend(float amount)
@@ -20,7 +23,8 @@ namespace CinderConcern.Phase1
             if (Overheated || amount <= 0f)
                 return false;
 
-            Heat = Mathf.Min(CombatTuning.OverheatLock, Heat + amount);
+            float scale = GenerationScale > 0f ? GenerationScale : 1f;
+            Heat = Mathf.Min(CombatTuning.OverheatLock, Heat + amount * scale);
             spentThisFrame = true;
             if (Heat >= CombatTuning.OverheatLock)
                 Overheated = true;
@@ -36,6 +40,12 @@ namespace CinderConcern.Phase1
                 Overheated = false;
 
             spentThisFrame = false;
+        }
+
+        public void Load(float heat, bool overheated)
+        {
+            Heat = Mathf.Clamp(heat, 0f, CombatTuning.OverheatLock);
+            Overheated = overheated && Heat > CombatTuning.OverheatUnlock;
         }
 
         void LateUpdate()
