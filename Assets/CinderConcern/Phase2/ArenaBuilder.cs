@@ -1,4 +1,5 @@
 using CinderConcern.Phase0;
+using CinderConcern.Phase1;
 using UnityEngine;
 
 namespace CinderConcern.Phase2
@@ -10,16 +11,28 @@ namespace CinderConcern.Phase2
     {
         public static GameObject Build(ArenaRoom room, ArenaThemeData theme)
         {
+            GameObject root = BuildGeometry(room);
+            if (room == null)
+            {
+                var dressing = new GameObject("Dressing");
+                dressing.transform.SetParent(root.transform, false);
+                return root;
+            }
+
+            ApplyTheme(root, room, theme);
+            return root;
+        }
+
+        /// <summary>
+        /// Combat colliders and spawn markers only. Materials, props, and lights are applied later by ApplyTheme.
+        /// </summary>
+        public static GameObject BuildGeometry(ArenaRoom room)
+        {
             var root = new GameObject(room != null ? "GeneratedArena-" + room.Grammar : "GeneratedArena");
             var combat = new GameObject("Combat");
-            var dressing = new GameObject("Dressing");
             combat.transform.SetParent(root.transform, false);
-            dressing.transform.SetParent(root.transform, false);
-            if (room == null)
-                return root;
-
-            BuildCombat(combat.transform, room);
-            BuildDressing(dressing.transform, room, theme);
+            if (room != null)
+                BuildCombat(combat.transform, room);
             return root;
         }
 
@@ -68,6 +81,8 @@ namespace CinderConcern.Phase2
                 }
 
                 GameObject block = Greybox.Cube(volume.Kind.ToString(), volume.Position, volume.Size, Color.gray);
+                if (volume.Kind == VolumeKind.Crate || volume.Kind == VolumeKind.Pillar)
+                    CoverVolume.Mark(block);
                 block.transform.SetParent(parent, true);
                 Renderer renderer = block.GetComponent<Renderer>();
                 if (renderer != null)
@@ -99,6 +114,16 @@ namespace CinderConcern.Phase2
                         filter.sharedMesh = look.Mesh;
                 }
             }
+
+            var lightObject = new GameObject("ThemeLight");
+            lightObject.transform.SetParent(parent, false);
+            lightObject.transform.localPosition = new Vector3(0f, 6f, 2f);
+            Light lamp = lightObject.AddComponent<Light>();
+            lamp.type = LightType.Point;
+            lamp.color = theme.Wall.Color;
+            lamp.intensity = 1.1f;
+            lamp.range = 28f;
+            lamp.shadows = LightShadows.None;
 
             if (theme.HazardPrefab == null)
                 return;

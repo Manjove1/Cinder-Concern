@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using CinderConcern.Phase0;
 using CinderConcern.Phase1;
+using CinderConcern.Save;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -34,6 +35,9 @@ namespace CinderConcern.Phase2
 
         readonly List<SectorModifierId> modifiers = new List<SectorModifierId>();
 
+        // Event salvage uses SaveData.salvage. This pass does not write the slot file.
+        SaveData salvage;
+        EventResolver events;
         MechController mech;
         MechHealth health;
         HeatSystem heat;
@@ -79,6 +83,8 @@ namespace CinderConcern.Phase2
         {
             mech = mechController;
             health = mech.GetComponent<MechHealth>();
+            salvage = new SaveData();
+            events = new EventResolver(salvage, health, modifiers);
             heat = mech.GetComponent<HeatSystem>();
             hud = GetComponent<Phase1Hud>();
             weapons = mech.GetComponentsInChildren<WeaponBase>(true);
@@ -235,6 +241,8 @@ namespace CinderConcern.Phase2
                 case NodeType.Event:
                 case NodeType.FactionOutpost:
                     menuIndex = 0;
+                    if (events != null)
+                        events.Present(current.Event);
                     view = View.Event;
                     break;
                 case NodeType.Hazard:
@@ -304,14 +312,9 @@ namespace CinderConcern.Phase2
 
         void ConfirmEvent()
         {
-            if (current == null || current.Event == null || current.Event.Choices == null)
-                return;
-            if (menuIndex < 0 || menuIndex >= current.Event.Choices.Length)
+            if (events == null || !events.Choose(menuIndex))
                 return;
 
-            EventChoice choice = current.Event.Choices[menuIndex];
-            if (SectorRules.TryAdd(modifiers, choice.Modifier))
-                Debug.Log("Phase 2: " + choice.Modifier + " is active for the rest of the sector.");
             PushFeel();
             RequestFinish();
         }
@@ -487,44 +490,26 @@ namespace CinderConcern.Phase2
         void PresentArena(NodeData node)
         {
             ArenaThemeData theme = ArenaThemeCatalog.ForSector(sector);
-            int alert = SectorRules.AlertSteps(nodesCleared, effect.RelayRecovered);
-            Vector3 entry = node != null ? node.Entry.LocalPosition : new Vector3(0f, 0.1f, -10f);
-            Vector3[] anchors = null;
-            if (node != null && node.Exits != null && node.Exits.Length > 0)
+            if (node != null && ArenaGenerator.IsGenerated(node.NodeType, node.ArenaId))
             {
-                anchors = new Vector3[node.Exits.Length];
-                for (int i = 0; i < node.Exits.Length; i++)
-                    anchors[i] = node.Exits[i].LocalPosition;
+                ArenaData data = ArenaGenerator.Generate(ArenaGenerator.SeedFor(roomSalt, node.NodeId));
+                if (data != null && data.Root != null)
+                {
+                    ArenaBuilder.ApplyTheme(data.Root, data.Room, theme);
+                    if (generatedArena != null)
+                        Destroy(generatedArena);
+                    generatedArena = data.Root;
+                    combatRoom = data.Room;
+                    Phase0Bootstrap.SetAuthoredArenaActive(false);
+                    return;
+                }
             }
 
-            ArenaRoom room = node == null
-                ? null
-                : ArenaGenerator.Build(
-                    node.NodeType,
-                    node.ArenaId,
-                    theme,
-                    modifiers,
-                    alert,
-                    ArenaGenerator.SeedFor(roomSalt, node.NodeId),
-                    entry,
-                    anchors);
-
-            if (room == null)
-            {
-                Phase0Bootstrap.SetAuthoredArenaActive(true);
-                if (generatedArena != null)
-                    Destroy(generatedArena);
-                generatedArena = null;
-                combatRoom = null;
-                return;
-            }
-
-            GameObject built = ArenaBuilder.Build(room, theme);
+            Phase0Bootstrap.SetAuthoredArenaActive(true);
             if (generatedArena != null)
                 Destroy(generatedArena);
-            generatedArena = built;
-            combatRoom = room;
-            Phase0Bootstrap.SetAuthoredArenaActive(false);
+            generatedArena = null;
+            combatRoom = null;
         }
 
         static int NewRoomSalt()
@@ -616,9 +601,7 @@ namespace CinderConcern.Phase2
                 case View.Choose:
                     return offers != null ? offers.Length : 0;
                 case View.Event:
-                    return current != null && current.Event != null && current.Event.Choices != null
-                        ? current.Event.Choices.Length
-                        : 0;
+                    return events != null && events.IsPresented ? 2 : 0;
                 case View.HazardDone:
                 case View.SectorJump:
                 case View.Failed:
@@ -802,7 +785,7 @@ namespace CinderConcern.Phase2
             switch (view)
             {
                 case View.Event:
-                    return current != null && current.Event != null ? current.Event.Title : "Event";
+                    return "Event";
                 case View.HazardDone:
                     return HazardName();
                 case View.SectorJump:
@@ -819,7 +802,7 @@ namespace CinderConcern.Phase2
             switch (view)
             {
                 case View.Event:
-                    return current != null && current.Event != null ? current.Event.Body : string.Empty;
+                    return events != null ? events.Prompt : string.Empty;
                 case View.HazardDone:
                     return "It holds for the rest of the sector.";
                 case View.SectorJump:
@@ -840,7 +823,13 @@ namespace CinderConcern.Phase2
                         ? offers[index].DisplayName
                         : "Node";
                 case View.Event:
-                    return current.Event.Choices[index].Label;
+                    if (events == null)
+                        return string.Empty;
+                    if (index == 0)
+                        return events.LabelA;
+                    if (index == 1)
+                        return events.LabelB;
+                    return string.Empty;
                 case View.HazardDone:
                     return "Continue";
                 case View.SectorJump:
@@ -859,7 +848,7 @@ namespace CinderConcern.Phase2
                         return string.Empty;
                     return Hint(offers[index].NodeType);
                 case View.Event:
-                    return current.Event.Choices[index].Detail;
+                    return string.Empty;
                 case View.SectorJump:
                     return "Sector " + (sector + 1) + " enemy stats x" + SectorRules.StatMultiplier(sector + 1).ToString("0.00");
                 case View.Failed:

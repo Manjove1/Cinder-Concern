@@ -1,11 +1,25 @@
 using System.Collections.Generic;
+using CinderConcern.Phase1;
 using UnityEngine;
 
 namespace CinderConcern.Phase2
 {
     /// <summary>
-    /// Seeded rooms for ordinary combat nodes. Event, outpost, Commander, and Rival stay authored.
-    /// Alert adds spawn pads and cover breaks inside a fixed shell. Modifiers do not move the plan.
+    /// Built ordinary-combat room. Theme dressing is applied later and is not part of this result.
+    /// </summary>
+    public sealed class ArenaData
+    {
+        public GameObject Root;
+        public Vector3 PlayerSpawn;
+        public Vector3[] EnemySpawns = new Vector3[0];
+        public CoverVolume[] Cover = new CoverVolume[0];
+        public ArenaRoom Room;
+    }
+
+    /// <summary>
+    /// Seeded rooms for ordinary combat nodes. Commander and Rival stay hand-authored.
+    /// Generate(seed) fixes the layout, the cover, and the spawns. Theme is applied after that.
+    /// Build still accepts alert for the older call. Alert only adds pads and cover breaks inside the shell.
     /// </summary>
     public static class ArenaGenerator
     {
@@ -43,6 +57,37 @@ namespace CinderConcern.Phase2
 
                 return hash == 0 ? 1 : hash;
             }
+        }
+
+        /// <summary>
+        /// One seed, one ordinary combat room. Geometry only. Call ArenaBuilder.ApplyTheme after this.
+        /// </summary>
+        public static ArenaData Generate(int seed)
+        {
+            var entry = new Vector3(0f, 0.1f, -10f);
+            ArenaRoom room = Build(
+                NodeType.Combat,
+                GeneratedId,
+                null,
+                null,
+                0,
+                seed,
+                entry,
+                new[] { new Vector3(0f, 0f, 12f) });
+            if (room == null)
+                return null;
+
+            GameObject root = ArenaBuilder.BuildGeometry(room);
+            var enemies = new List<Vector3>();
+            CollectEnemyPads(room, enemies);
+            return new ArenaData
+            {
+                Root = root,
+                PlayerSpawn = room.Entry,
+                EnemySpawns = enemies.ToArray(),
+                Cover = root.GetComponentsInChildren<CoverVolume>(true),
+                Room = room,
+            };
         }
 
         public static ArenaRoom Build(
@@ -118,12 +163,57 @@ namespace CinderConcern.Phase2
                     return at;
             }
 
-            return ClampInside(room, origin);
+            Vector3 fallback = ClampInside(room, origin);
+            if (!Blocked(room, fallback, 0.8f))
+                return fallback;
+            if (TryNearestOpen(room, origin, out Vector3 open))
+                return open;
+            return fallback;
         }
 
         public static bool OverlapsSolid(ArenaRoom room, Vector3 point, float radius)
         {
             return Blocked(room, point, radius);
+        }
+
+        public static bool HasClearPath(ArenaRoom room)
+        {
+            if (room == null || !TryFloor(room, out ArenaVolume floor))
+                return false;
+
+            float farZ = floor.Position.z + floor.Size.z * 0.5f - 1.3f;
+            float mid = floor.Position.x;
+            float[] xs = { mid - 12f, mid - 6f, mid, mid + 6f, mid + 12f };
+            for (int i = 0; i < xs.Length; i++)
+            {
+                var far = new Vector3(xs[i], 0.1f, farZ);
+                if (!InsideShell(room, far) || Blocked(room, far, 0.45f))
+                    continue;
+                if (Flood(room, room.Entry, far))
+                    return true;
+            }
+
+            return false;
+        }
+
+        public static bool InsidePlayable(ArenaRoom room, Vector3 point)
+        {
+            if (!InsideShell(room, point))
+                return false;
+            return !Blocked(room, point, 0.5f);
+        }
+
+        static bool InsideShell(ArenaRoom room, Vector3 point)
+        {
+            if (room == null || !TryFloor(room, out ArenaVolume floor))
+                return false;
+
+            const float wallHalf = 0.5f;
+            float minX = floor.Position.x - floor.Size.x * 0.5f + wallHalf;
+            float maxX = floor.Position.x + floor.Size.x * 0.5f - wallHalf;
+            float minZ = floor.Position.z - floor.Size.z * 0.5f + wallHalf;
+            float maxZ = floor.Position.z + floor.Size.z * 0.5f - wallHalf;
+            return point.x > minX && point.x < maxX && point.z > minZ && point.z < maxZ;
         }
 
         public static bool Validate(ArenaRoom room, out string reason)
@@ -269,6 +359,12 @@ namespace CinderConcern.Phase2
             if (!SegmentHits(room, rusher, room.Entry, 0.2f))
             {
                 reason = "the rusher has a straight line to the entry.";
+                return false;
+            }
+
+            if (!HasClearPath(room))
+            {
+                reason = "the entry has no clear path to the far side.";
                 return false;
             }
 
@@ -556,6 +652,39 @@ namespace CinderConcern.Phase2
             point.z = Mathf.Clamp(point.z, minZ, maxZ);
             point.y = 0.1f;
             return point;
+        }
+
+        static bool TryNearestOpen(ArenaRoom room, Vector3 near, out Vector3 found)
+        {
+            found = near;
+            if (!TryFloor(room, out ArenaVolume floor))
+                return false;
+
+            const float step = 1f;
+            const float inset = 1.4f;
+            float minX = floor.Position.x - floor.Size.x * 0.5f + inset;
+            float maxX = floor.Position.x + floor.Size.x * 0.5f - inset;
+            float minZ = floor.Position.z - floor.Size.z * 0.5f + inset;
+            float maxZ = floor.Position.z + floor.Size.z * 0.5f - inset;
+            float best = float.MaxValue;
+            bool any = false;
+            for (float z = minZ; z <= maxZ + 0.01f; z += step)
+            {
+                for (float x = minX; x <= maxX + 0.01f; x += step)
+                {
+                    var point = new Vector3(x, 0.1f, z);
+                    if (!InsideShell(room, point) || Blocked(room, point, 0.8f))
+                        continue;
+                    float score = (point - near).sqrMagnitude;
+                    if (score >= best)
+                        continue;
+                    best = score;
+                    found = point;
+                    any = true;
+                }
+            }
+
+            return any;
         }
 
         static bool HasSpawn(ArenaRoom room, SpawnRole role, Vector3 at)

@@ -20,22 +20,6 @@ namespace CinderConcern.Phase2
         public string LinkedNodeId;
     }
 
-    [Serializable]
-    public struct EventChoice
-    {
-        public string Label;
-        public string Detail;
-        public SectorModifierId Modifier;
-    }
-
-    [CreateAssetMenu(fileName = "Event", menuName = "Cinder Concern/Event Data")]
-    public sealed class EventData : ScriptableObject
-    {
-        public string Title;
-        public string Body;
-        public EventChoice[] Choices;
-    }
-
     [CreateAssetMenu(fileName = "Node", menuName = "Cinder Concern/Node Data")]
     public sealed class NodeData : ScriptableObject
     {

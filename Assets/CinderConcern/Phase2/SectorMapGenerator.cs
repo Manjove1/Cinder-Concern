@@ -257,37 +257,31 @@ namespace CinderConcern.Phase2
             if (slot == 1)
             {
                 return Pair(
-                    "Repair Cache",
+                    "repair-cache",
                     "A sealed locker, still powered.",
                     "Secure the cache",
-                    "The chassis regenerates for the rest of the sector.",
                     SectorModifierId.RepairCacheSecured,
                     "Strip it for salvage",
-                    "Salvage drops more often for the rest of the sector.",
                     SectorModifierId.SalvageWindfall);
             }
 
             if (slot == 2)
             {
                 return Pair(
-                    "Listening Post",
+                    "listening-post",
                     "Someone left the channel open.",
                     "Slow the relay",
-                    "Alert climbs more slowly for the rest of the sector.",
                     SectorModifierId.RelayRecovered,
                     "Secure the locker",
-                    "The chassis regenerates for the rest of the sector.",
                     SectorModifierId.RepairCacheSecured);
             }
 
             return Pair(
-                "Field Relay",
+                "field-relay",
                 "The relay is still warm.",
                 "Strip the relay",
-                "Alert climbs more slowly for the rest of the sector.",
                 SectorModifierId.RelayRecovered,
                 "Crack the cache",
-                "Salvage drops more often for the rest of the sector.",
                 SectorModifierId.SalvageWindfall);
         }
 
@@ -295,36 +289,42 @@ namespace CinderConcern.Phase2
         {
             // Faction reputation is Phase 4. This is only a modifier offer.
             return Pair(
-                "Faction Outpost",
+                "faction-outpost",
                 "Both banners are flying. One offer stands.",
                 "Compact offer",
-                "Fewer ranged attackers for the rest of the sector.",
                 SectorModifierId.LocalAirSuperiority,
                 "Dominion offer",
-                "Overdrive lasts longer and cools down faster.",
                 SectorModifierId.OverdriveSurplus);
         }
 
         static EventData Pair(
-            string title,
-            string body,
+            string id,
+            string prompt,
             string aLabel,
-            string aDetail,
             SectorModifierId a,
             string bLabel,
-            string bDetail,
             SectorModifierId b)
         {
             var data = ScriptableObject.CreateInstance<EventData>();
             data.hideFlags = HideFlags.HideAndDontSave;
-            data.Title = title;
-            data.Body = body;
-            data.Choices = new[]
-            {
-                new EventChoice { Label = aLabel, Detail = aDetail, Modifier = a },
-                new EventChoice { Label = bLabel, Detail = bDetail, Modifier = b },
-            };
+            data.id = id;
+            data.prompt = prompt;
+            data.choiceA = ModifierChoice(aLabel, a);
+            data.choiceB = ModifierChoice(bLabel, b);
             return data;
+        }
+
+        static EventChoice ModifierChoice(string label, SectorModifierId id)
+        {
+            return new EventChoice
+            {
+                label = label,
+                effect = new EventEffect
+                {
+                    type = EffectType.ApplySectorModifier,
+                    modifierId = id.ToString(),
+                },
+            };
         }
     }
 }

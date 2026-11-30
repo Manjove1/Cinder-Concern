@@ -70,6 +70,7 @@ namespace CinderConcern.Phase2
                     Cover[i],
                     new Vector3(2.4f, 2.5f, 1.1f),
                     new Color(0.32f, 0.36f, 0.34f));
+                CoverVolume.Mark(block);
                 block.transform.SetParent(parent, true);
             }
         }

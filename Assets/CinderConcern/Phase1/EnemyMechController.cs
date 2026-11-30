@@ -74,14 +74,20 @@ namespace CinderConcern.Phase1
 
         void Update()
         {
+            Simulate(Time.deltaTime);
+        }
+
+        /// <summary>
+        /// One step of the simplified mover. The turn rate and Step stay in EnemyMotor.
+        /// </summary>
+        public void Simulate(float dt)
+        {
             if (player == null || !player.Alive || Health == null || !Health.Alive || body == null)
                 return;
 
-            float dt = Time.deltaTime;
             Vector3 live = player.transform.position;
             Vector3 aim = EnemySenses.PlayerAimPoint(player.transform);
-            Vector3 sightFrom = SightOrigin();
-            bool los = EnemySenses.TryLineOfSight(sightFrom, aim, player.transform, out RaycastHit seen);
+            bool los = EnemySenses.HasLineOfSight(body, aim, player.transform, out RaycastHit seen, out _);
             if (los)
                 lastKnown = live;
 
@@ -106,7 +112,7 @@ namespace CinderConcern.Phase1
             float faceYaw = EnemyMotor.YawToward(moveToward);
             float speedScale = 1f;
             if (!searchHold)
-                ApplyAvoidance(ref wish, ref faceYaw, ref speedScale);
+                ApplyAvoidance(ref wish, ref faceYaw, ref speedScale, dt);
 
             Vector3 origin = transform.position;
             pose.Position = origin;
@@ -142,13 +148,6 @@ namespace CinderConcern.Phase1
             HitFeedback.Hurt(seen.point);
         }
 
-        /// <summary>Capsule centre. A muzzle in front of the skin starts inside a wall the body is flush against.</summary>
-        Vector3 SightOrigin()
-        {
-            float height = body != null ? body.center.y : 1f;
-            return transform.position + Vector3.up * height;
-        }
-
         Vector3 EyePosition()
         {
             if (muzzle != null)
@@ -156,7 +155,7 @@ namespace CinderConcern.Phase1
             return transform.position + Vector3.up * 1.2f + EnemyMotor.FlatForward(pose.Yaw) * 0.9f;
         }
 
-        void ApplyAvoidance(ref Vector3 wish, ref float faceYaw, ref float speedScale)
+        void ApplyAvoidance(ref Vector3 wish, ref float faceYaw, ref float speedScale, float dt)
         {
             Vector3 travel = wish;
             travel.y = 0f;
@@ -177,7 +176,7 @@ namespace CinderConcern.Phase1
             if (!steer.Steering)
             {
                 if (avoidMemory > 0f)
-                    avoidMemory -= Time.deltaTime;
+                    avoidMemory -= dt;
                 return;
             }
 
