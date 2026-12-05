@@ -46,5 +46,21 @@ namespace CinderConcern.Phase1
             destroyed = true;
             OnMechDestroyed?.Invoke(this);
         }
+
+        public void Restore(float amount)
+        {
+            if (destroyed || amount <= 0f)
+                return;
+
+            Hp = Mathf.Min(maxHp, Hp + amount);
+        }
+
+        public void SetHp(float value)
+        {
+            if (destroyed)
+                return;
+
+            Hp = Mathf.Clamp(value, 1f, maxHp);
+        }
     }
 }

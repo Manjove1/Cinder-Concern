@@ -29,6 +29,7 @@ namespace CinderConcern.Phase0
         Vector3 solvedPosition;
         float shakeAmp;
         bool hasSolved;
+        bool forceSnap;
 
         public void AddShake(float amplitude)
         {
@@ -47,6 +48,13 @@ namespace CinderConcern.Phase0
             kickUntil = Time.time + 0.18f;
         }
 
+        /// <summary>Node transitions snap the lagged arm. Play does not recenter onto the body.</summary>
+        public void Snap()
+        {
+            forceSnap = true;
+            shakeAmp = 0f;
+        }
+
         void LateUpdate()
         {
             if (focus == null)
@@ -61,6 +69,11 @@ namespace CinderConcern.Phase0
             Vector3 desired = pivot + look * new Vector3(shoulderOffset, riseOffset, -armLength);
 
             float blend = 1f - Mathf.Exp(-lagSpeed * Time.deltaTime);
+            if (forceSnap)
+            {
+                blend = 1f;
+                forceSnap = false;
+            }
             // Lag from the solved pose. A hit shake must not feed back into the arm.
             Vector3 from = hasSolved ? solvedPosition : transform.position;
             Vector3 lagged = Vector3.Lerp(from, desired, blend);

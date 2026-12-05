@@ -10,6 +10,15 @@ namespace CinderConcern.Phase1
         Fire,
     }
 
+    /// <summary>Spawn profile on the simplified motor. Generic keeps the Phase 1 greybox.</summary>
+    public enum EnemyArchetype
+    {
+        Generic,
+        Rusher,
+        RangedAttacker,
+        AttentionGrabber,
+    }
+
     public struct EnemyTuning
     {
         public float MaxSpeed;
@@ -49,21 +58,32 @@ namespace CinderConcern.Phase1
             return Mathf.Atan2(planar.x, planar.z) * Mathf.Rad2Deg;
         }
 
-        public static void Step(ref EnemyPose pose, in EnemyTuning tuning, float dt, Vector3 wishPlanar, float faceYaw)
+        public static void Step(
+            ref EnemyPose pose,
+            in EnemyTuning tuning,
+            float dt,
+            Vector3 wishPlanar,
+            float faceYaw,
+            float speedScale = 1f)
         {
             if (dt <= 0f)
                 return;
 
             pose.Yaw = Mathf.MoveTowardsAngle(pose.Yaw, faceYaw, tuning.TurnRate * dt);
 
+            float scale = Mathf.Clamp01(speedScale);
             Vector3 wish = wishPlanar;
             wish.y = 0f;
+            float cap = tuning.MaxSpeed * scale;
             Vector3 desired = Vector3.zero;
             if (wish.sqrMagnitude > 0.0001f)
-                desired = wish.normalized * tuning.MaxSpeed;
+                desired = wish.normalized * cap;
 
             pose.PlanarVelocity = Vector3.MoveTowards(pose.PlanarVelocity, desired, tuning.Acceleration * dt);
             pose.PlanarVelocity.y = 0f;
+            // Full speed cannot stop inside the 1.5 m probe. Cut it before integrating.
+            if (scale < 1f && pose.PlanarVelocity.sqrMagnitude > cap * cap)
+                pose.PlanarVelocity = pose.PlanarVelocity.normalized * cap;
             pose.Position += pose.PlanarVelocity * dt;
         }
     }

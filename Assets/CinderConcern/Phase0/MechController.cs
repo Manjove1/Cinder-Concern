@@ -3,6 +3,27 @@ using UnityEngine.InputSystem;
 
 namespace CinderConcern.Phase0
 {
+    /// <summary>
+    /// Multipliers applied to a tuning copy before the motor steps.
+    /// Identity leaves the chassis asset and the motor unchanged.
+    /// A non-positive component is treated as 1 so a default struct cannot stall the mech.
+    /// </summary>
+    public struct ChassisFeelScale
+    {
+        public float LegTurnRate;
+        public float CorrectiveStrength;
+        public float LateralThrust;
+        public float AirControlStrength;
+
+        public static ChassisFeelScale Identity => new ChassisFeelScale
+        {
+            LegTurnRate = 1f,
+            CorrectiveStrength = 1f,
+            LateralThrust = 1f,
+            AirControlStrength = 1f,
+        };
+    }
+
     public sealed class MechController : MonoBehaviour
     {
         [Header("Overdrive stand-in")]
@@ -31,6 +52,9 @@ namespace CinderConcern.Phase0
 
         float overdriveTimeLeft;
         float cooldownLeft;
+        float overdriveDurationScale = 1f;
+        float overdriveCooldownScale = 1f;
+        ChassisFeelScale feelScale = ChassisFeelScale.Identity;
         bool cursorLocked = true;
 
         public float AimYaw { get; private set; }
@@ -67,6 +91,68 @@ namespace CinderConcern.Phase0
             pose.Fuel = MechMotor.FuelAfterSwap(pose.Fuel, tuning.FuelDuration, next.FuelDuration);
             chassis = data;
             tuning = next;
+        }
+
+        public void SetFeelScale(ChassisFeelScale scale)
+        {
+            feelScale = scale;
+        }
+
+        public void SetOverdriveScales(float durationScale, float cooldownScale)
+        {
+            overdriveDurationScale = durationScale > 0f ? durationScale : 1f;
+            overdriveCooldownScale = cooldownScale > 0f ? cooldownScale : 1f;
+        }
+
+        public bool TrySelectChassis(string chassisId)
+        {
+            if (string.IsNullOrEmpty(chassisId))
+                return false;
+
+            SelectChassis(chassisId);
+            return chassis != null && chassis.ChassisID == chassisId;
+        }
+
+        /// <summary>
+        /// Ground respawn used by a node transition. Fuel is kept.
+        /// Spool is left for the motor to ramp down, not cut to zero here.
+        /// </summary>
+        public void PlaceAt(Vector3 position, float yaw)
+        {
+            if (body != null)
+                body.enabled = false;
+
+            transform.position = position;
+            transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            pose.PlanarVelocity = Vector3.zero;
+            pose.VerticalVelocity = 0f;
+            pose.VerticalDisplacement = 0f;
+            pose.LegYaw = yaw;
+            pose.TorsoYaw = yaw;
+            pose.Reversing = false;
+            pose.Turnaround = false;
+            AimYaw = yaw;
+            AimPitch = Mathf.Clamp(12f, minPitch, maxPitch);
+
+            if (body != null)
+                body.enabled = true;
+            if (cameraRig != null)
+                cameraRig.Snap();
+        }
+
+        public static ChassisTuning ApplyFeel(in ChassisTuning source, ChassisFeelScale scale)
+        {
+            ChassisTuning felt = source;
+            felt.LegTurnRate *= Positive(scale.LegTurnRate);
+            felt.CorrectiveStrength *= Positive(scale.CorrectiveStrength);
+            felt.LateralThrust *= Positive(scale.LateralThrust);
+            felt.AirControlStrength *= Positive(scale.AirControlStrength);
+            return felt;
+        }
+
+        static float Positive(float scale)
+        {
+            return scale > 0f ? scale : 1f;
         }
 
         void Update()
@@ -174,8 +260,8 @@ namespace CinderConcern.Phase0
 
             if (input.Overdrive.WasPressedThisFrame() && cooldownLeft <= 0f)
             {
-                overdriveTimeLeft = overdriveDuration;
-                cooldownLeft = overdriveCooldown;
+                overdriveTimeLeft = overdriveDuration * overdriveDurationScale;
+                cooldownLeft = overdriveCooldown * overdriveCooldownScale;
                 if (cameraRig != null)
                     cameraRig.KickFov();
             }
@@ -197,7 +283,7 @@ namespace CinderConcern.Phase0
 
             MechMotor.Step(
                 ref pose,
-                tuning,
+                ApplyFeel(tuning, feelScale),
                 overdrive,
                 dt,
                 input.Move.ReadValue<Vector2>(),

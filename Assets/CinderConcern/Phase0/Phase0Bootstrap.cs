@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using CinderConcern.Phase1;
+using CinderConcern.Phase2;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -8,6 +9,14 @@ namespace CinderConcern.Phase0
     public sealed class Phase0Bootstrap : MonoBehaviour
     {
         static readonly string[] ChassisOrder = { "Driftwork", "Anvil", "Sparrow" };
+
+        static GameObject authoredArena;
+
+        public static void SetAuthoredArenaActive(bool active)
+        {
+            if (authoredArena != null)
+                authoredArena.SetActive(active);
+        }
 
         void Awake()
         {
@@ -75,15 +84,24 @@ namespace CinderConcern.Phase0
 
         static void BuildArena()
         {
-            Greybox.Cube("Floor", new Vector3(0f, -0.5f, 0f), new Vector3(64f, 1f, 64f), new Color(0.22f, 0.23f, 0.25f));
-            Greybox.Cube("Wall North", new Vector3(0f, 2f, 30f), new Vector3(64f, 4f, 1f), new Color(0.35f, 0.36f, 0.38f));
-            Greybox.Cube("Wall South", new Vector3(0f, 2f, -18f), new Vector3(64f, 4f, 1f), new Color(0.35f, 0.36f, 0.38f));
-            Greybox.Cube("Wall East", new Vector3(30f, 2f, 6f), new Vector3(1f, 4f, 50f), new Color(0.35f, 0.36f, 0.38f));
-            Greybox.Cube("Wall West", new Vector3(-30f, 2f, 6f), new Vector3(1f, 4f, 50f), new Color(0.35f, 0.36f, 0.38f));
-            Greybox.Cube("Pillar", new Vector3(4.5f, 2.5f, 2f), new Vector3(2f, 5f, 2f), new Color(0.45f, 0.46f, 0.48f));
+            authoredArena = new GameObject("AuthoredArena");
+            Parent(Greybox.Cube("Floor", new Vector3(0f, -0.5f, 0f), new Vector3(64f, 1f, 64f), new Color(0.22f, 0.23f, 0.25f)));
+            Parent(Greybox.Cube("Wall North", new Vector3(0f, 2f, 30f), new Vector3(64f, 4f, 1f), new Color(0.35f, 0.36f, 0.38f)));
+            Parent(Greybox.Cube("Wall South", new Vector3(0f, 2f, -18f), new Vector3(64f, 4f, 1f), new Color(0.35f, 0.36f, 0.38f)));
+            Parent(Greybox.Cube("Wall East", new Vector3(30f, 2f, 6f), new Vector3(1f, 4f, 50f), new Color(0.35f, 0.36f, 0.38f)));
+            Parent(Greybox.Cube("Wall West", new Vector3(-30f, 2f, 6f), new Vector3(1f, 4f, 50f), new Color(0.35f, 0.36f, 0.38f)));
+            GameObject pillar = Greybox.Cube("Pillar", new Vector3(4.5f, 2.5f, 2f), new Vector3(2f, 5f, 2f), new Color(0.45f, 0.46f, 0.48f));
+            CoverVolume.Mark(pillar);
+            Parent(pillar);
 
             GameObject dummy = Greybox.Cube("Target Dummy", new Vector3(0f, 1.2f, 16f), new Vector3(1.2f, 2.4f, 1.2f), new Color(0.75f, 0.18f, 0.16f));
             dummy.AddComponent<TargetDummy>();
+            Parent(dummy);
+        }
+
+        static void Parent(GameObject go)
+        {
+            go.transform.SetParent(authoredArena.transform, true);
         }
 
         static void BuildMech(GameObject host, ChassisData[] roster, MechInput input)
@@ -137,7 +155,8 @@ namespace CinderConcern.Phase0
 
             var mech = root.AddComponent<MechController>();
             mech.Initialize(roster[0], roster, input, torso, muzzle, rig);
-            Phase1Bootstrap.Install(host, mech, input, muzzle);
+            Phase1Bootstrap.Install(host, mech, input, muzzle, false);
+            Phase2Flow.Install(host, mech, input, muzzle);
         }
     }
 }
