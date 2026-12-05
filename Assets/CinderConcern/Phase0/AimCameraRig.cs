@@ -26,6 +26,15 @@ namespace CinderConcern.Phase0
         Transform focus;
         float kickUntil;
         float kickStarted;
+        Vector3 solvedPosition;
+        float shakeAmp;
+        bool hasSolved;
+
+        public void AddShake(float amplitude)
+        {
+            if (amplitude > shakeAmp)
+                shakeAmp = amplitude;
+        }
 
         public void SetFocus(Transform mech)
         {
@@ -52,9 +61,14 @@ namespace CinderConcern.Phase0
             Vector3 desired = pivot + look * new Vector3(shoulderOffset, riseOffset, -armLength);
 
             float blend = 1f - Mathf.Exp(-lagSpeed * Time.deltaTime);
-            Vector3 lagged = Vector3.Lerp(transform.position, desired, blend);
+            // Lag from the solved pose. A hit shake must not feed back into the arm.
+            Vector3 from = hasSolved ? solvedPosition : transform.position;
+            Vector3 lagged = Vector3.Lerp(from, desired, blend);
             // Collision is resolved against the lagged position, not the desired arm.
-            transform.position = ShortenLaggedArm(pivot, lagged);
+            Vector3 solved = ShortenLaggedArm(pivot, lagged);
+            solvedPosition = solved;
+            hasSolved = true;
+            transform.position = solved;
 
             // The shoulder and rise offsets lift the camera off the aim line. Aim at a point
             // further down that line so screen centre sits on it, converge instead of parallel.
@@ -64,6 +78,7 @@ namespace CinderConcern.Phase0
                 ? Quaternion.LookRotation(toAim, Vector3.up)
                 : look;
             transform.rotation = Quaternion.Slerp(transform.rotation, aimed, blend);
+            transform.position = solved + ShakeOffset();
 
             var camera = GetComponent<Camera>();
             if (camera != null)
@@ -95,6 +110,18 @@ namespace CinderConcern.Phase0
                 return lagged;
 
             return pivot + direction * cleared;
+        }
+
+        Vector3 ShakeOffset()
+        {
+            if (shakeAmp <= 0.0001f)
+                return Vector3.zero;
+
+            float t = Time.time * 47f;
+            Vector3 offset = transform.right * Mathf.Sin(t) + transform.up * (Mathf.Cos(t * 1.3f) * 0.7f);
+            offset *= shakeAmp;
+            shakeAmp = Mathf.Max(0f, shakeAmp - Time.deltaTime * 0.7f);
+            return offset;
         }
     }
 }

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using CinderConcern.Phase1;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -33,7 +34,7 @@ namespace CinderConcern.Phase0
             }
 
             BuildArena();
-            BuildMech(roster, new MechInput(actions));
+            BuildMech(gameObject, roster, new MechInput(actions));
             var hud = gameObject.AddComponent<Phase0Hud>();
             hud.Initialize(FindAnyObjectByType<MechController>());
         }
@@ -85,7 +86,7 @@ namespace CinderConcern.Phase0
             dummy.AddComponent<TargetDummy>();
         }
 
-        static void BuildMech(ChassisData[] roster, MechInput input)
+        static void BuildMech(GameObject host, ChassisData[] roster, MechInput input)
         {
             var root = new GameObject("Mech");
             root.layer = 2;
@@ -136,9 +137,7 @@ namespace CinderConcern.Phase0
 
             var mech = root.AddComponent<MechController>();
             mech.Initialize(roster[0], roster, input, torso, muzzle, rig);
-
-            var gun = root.AddComponent<PlaceholderGun>();
-            gun.Initialize(input, muzzle);
+            Phase1Bootstrap.Install(host, mech, input, muzzle);
         }
     }
 }
