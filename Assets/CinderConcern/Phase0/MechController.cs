@@ -1,3 +1,4 @@
+using CinderConcern.Phase3;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -26,13 +27,9 @@ namespace CinderConcern.Phase0
 
     public sealed class MechController : MonoBehaviour
     {
-        [Header("Overdrive stand-in")]
+        [Header("Overdrive")]
         [SerializeField] float overdriveDuration = 3.2f;
         [SerializeField] float overdriveCooldown = 9f;
-        [SerializeField] float overdriveLegTurn = 1.6f;
-        [SerializeField] float overdriveTorsoTurn = 1.4f;
-        [SerializeField] float overdriveMaxSpeed = 1.15f;
-        [SerializeField] float overdriveAirControl = 1.25f;
 
         [Header("Look")]
         [SerializeField] float mouseDegreesPerPixel = 0.1f;
@@ -54,6 +51,7 @@ namespace CinderConcern.Phase0
         float cooldownLeft;
         float overdriveDurationScale = 1f;
         float overdriveCooldownScale = 1f;
+        float retentionBonus;
         ChassisFeelScale feelScale = ChassisFeelScale.Identity;
         bool cursorLocked = true;
 
@@ -102,6 +100,23 @@ namespace CinderConcern.Phase0
         {
             overdriveDurationScale = durationScale > 0f ? durationScale : 1f;
             overdriveCooldownScale = cooldownScale > 0f ? cooldownScale : 1f;
+        }
+
+        public void SetRetentionBonus(float bonus)
+        {
+            retentionBonus = bonus > 0f ? bonus : 0f;
+        }
+
+        public void ExportOverdrive(out float timeLeft, out float cooldown)
+        {
+            timeLeft = overdriveTimeLeft > 0f ? overdriveTimeLeft : 0f;
+            cooldown = cooldownLeft > 0f ? cooldownLeft : 0f;
+        }
+
+        public void ImportOverdrive(float timeLeft, float cooldown)
+        {
+            overdriveTimeLeft = timeLeft > 0f ? timeLeft : 0f;
+            cooldownLeft = cooldown > 0f ? cooldown : 0f;
         }
 
         public bool TrySelectChassis(string chassisId)
@@ -258,12 +273,15 @@ namespace CinderConcern.Phase0
             if (cooldownLeft > 0f)
                 cooldownLeft -= dt;
 
-            if (input.Overdrive.WasPressedThisFrame() && cooldownLeft <= 0f)
+            if (input.Overdrive.WasPressedThisFrame() && cooldownLeft <= 0f && overdriveTimeLeft <= 0f)
             {
                 overdriveTimeLeft = overdriveDuration * overdriveDurationScale;
                 cooldownLeft = overdriveCooldown * overdriveCooldownScale;
                 if (cameraRig != null)
-                    cameraRig.KickFov();
+                {
+                    WeightClass weight = chassis != null ? chassis.WeightClass : WeightClass.Medium;
+                    cameraRig.KickFov(OverdriveIdentity.For(weight).Kick);
+                }
             }
         }
 
@@ -272,19 +290,24 @@ namespace CinderConcern.Phase0
             float probed = ProbeGroundHeight();
             bool grounded = MechMotor.IsSupported(body.isGrounded, probed, pose.VerticalVelocity);
             float height = MechMotor.HeightForMotor(grounded, probed);
-            var overdrive = OverdriveModifiers.Identity;
+            OverdriveEffect surge = OverdriveEffect.Identity;
             if (OverdriveActive)
-            {
-                overdrive.LegTurn = overdriveLegTurn;
-                overdrive.TorsoTurn = overdriveTorsoTurn;
-                overdrive.MaxSpeed = overdriveMaxSpeed;
-                overdrive.AirControl = overdriveAirControl;
-            }
+                surge = OverdriveIdentity.For(chassis != null ? chassis.WeightClass : WeightClass.Medium);
+
+            ChassisTuning felt = ApplyFeel(tuning, feelScale);
+            felt.CorrectiveStrength *= surge.Corrective > 0f ? surge.Corrective : 1f;
+            felt.LateralThrust *= surge.Lateral > 0f ? surge.Lateral : 1f;
+            float keep = felt.MomentumRetention + surge.RetentionAdd + retentionBonus;
+            if (keep < 0f)
+                keep = 0f;
+            if (keep > EconomyTuning.MaxRetention)
+                keep = EconomyTuning.MaxRetention;
+            felt.MomentumRetention = keep;
 
             MechMotor.Step(
                 ref pose,
-                ApplyFeel(tuning, feelScale),
-                overdrive,
+                felt,
+                surge.Motion,
                 dt,
                 input.Move.ReadValue<Vector2>(),
                 AimYaw,

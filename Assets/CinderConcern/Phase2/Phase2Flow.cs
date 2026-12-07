@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using CinderConcern.Phase0;
 using CinderConcern.Phase1;
+using CinderConcern.Phase3;
 using CinderConcern.Save;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -10,9 +11,9 @@ namespace CinderConcern.Phase2
 {
     /// <summary>
     /// Sector map, node flow, and the single save slot.
-    /// Salvage items are not spawned. The drop multiplier is state for Phase 3.
-    /// Overdrive stays the Phase 0 stand-in. Only its duration and cooldown scale.
-    /// A death fails the run. Sector jump is the success of a cleared sector.
+    /// Salvage stays on the run. Requisition is written only as its own meta total.
+    /// Overdrive uses the chassis weight class. Surplus still scales duration and cooldown.
+    /// A death fails the run and pays requisition. Sector jump is the success of a cleared sector.
     /// </summary>
     public sealed class Phase2Flow : MonoBehaviour
     {
@@ -23,6 +24,8 @@ namespace CinderConcern.Phase2
             Event,
             HazardTell,
             HazardDone,
+            PassiveChoice,
+            RareReplace,
             SectorJump,
             Failed,
         }
@@ -35,18 +38,23 @@ namespace CinderConcern.Phase2
 
         readonly List<SectorModifierId> modifiers = new List<SectorModifierId>();
 
-        // Event salvage uses SaveData.salvage. This pass does not write the slot file.
+        // Event salvage uses SaveData.salvage. The slot file keeps requisition, not this wallet.
         SaveData salvage;
+        Phase3Session economy;
         EventResolver events;
         MechController mech;
         MechHealth health;
         HeatSystem heat;
+        TargetingComponent targeting;
         Phase1Hud hud;
         WeaponBase[] weapons;
         SectorMap map;
         SectorEffect effect = SectorEffect.Identity;
         NodeData current;
         NodeData[] offers = new NodeData[0];
+        NodeData[] afterOffer = new NodeData[0];
+        bool afterJump;
+        int lastPayout;
         GameObject encounter;
         GameObject generatedArena;
         ArenaRoom combatRoom;
@@ -66,6 +74,7 @@ namespace CinderConcern.Phase2
 
         public static void Install(GameObject host, MechController mech, MechInput input, Transform muzzle)
         {
+            Phase3SelfTest.Report();
             Phase2SelfTest.Report();
             if (host == null || mech == null || input == null || muzzle == null)
             {
@@ -84,8 +93,10 @@ namespace CinderConcern.Phase2
             mech = mechController;
             health = mech.GetComponent<MechHealth>();
             salvage = new SaveData();
+            economy = new Phase3Session(salvage);
             events = new EventResolver(salvage, health, modifiers);
             heat = mech.GetComponent<HeatSystem>();
+            targeting = mech.GetComponent<TargetingComponent>();
             hud = GetComponent<Phase1Hud>();
             weapons = mech.GetComponentsInChildren<WeaponBase>(true);
             Phase1Bootstrap.SetRunFailedHandler(OnPlayerDown);
@@ -113,6 +124,8 @@ namespace CinderConcern.Phase2
         {
             if (health != null && health.Alive && effect.RegenPerSecond > 0f)
                 health.Restore(effect.RegenPerSecond * Time.deltaTime);
+            if (economy != null)
+                economy.Tick(Time.deltaTime, view == View.Combat && !busy, mech, health, heat, weapons, targeting);
 
             if (hud != null)
                 hud.ShowReticle = view == View.Combat && !busy;
@@ -142,6 +155,9 @@ namespace CinderConcern.Phase2
         {
             sector = 1;
             nodesCleared = 0;
+            lastPayout = 0;
+            if (economy != null)
+                economy.ResetRun();
             seed = Phase2Tuning.SeedFor(sector);
             roomSalt = NewRoomSalt();
             modifiers.Clear();
@@ -172,6 +188,13 @@ namespace CinderConcern.Phase2
             map = SectorMapGenerator.Build(sector, seed);
             if (mech != null && !string.IsNullOrEmpty(data.ChassisId))
                 mech.TrySelectChassis(data.ChassisId);
+            if (economy != null)
+            {
+                economy.Read(data);
+                economy.ApplyHeat(heat);
+                economy.ApplyOverdrive(mech, data);
+            }
+
             if (health != null && data.PlayerHp > 0f)
                 health.SetHp(data.PlayerHp);
             if (heat != null)
@@ -181,6 +204,7 @@ namespace CinderConcern.Phase2
             if (data.AwaitingJump == 1)
             {
                 OpenJump();
+                ResumeEconomy(data);
                 Debug.Log("Phase 2: resumed at the sector jump.");
                 return true;
             }
@@ -190,6 +214,7 @@ namespace CinderConcern.Phase2
                 return false;
 
             OpenOffer(resumed);
+            ResumeEconomy(data);
             Debug.Log("Phase 2: resumed sector " + sector + " at the next choice.");
             return true;
         }
@@ -201,6 +226,9 @@ namespace CinderConcern.Phase2
             completing = false;
             SetPlaying(false);
             Silence();
+            lastPayout = economy != null
+                ? economy.PayDeath(sector, nodesCleared)
+                : RunEconomy.DeathPayout(sector, nodesCleared);
             RunSave.Delete();
             if (hud != null)
                 hud.NotifyDeath(string.Empty);
@@ -289,8 +317,16 @@ namespace CinderConcern.Phase2
             alive = bill.Total;
         }
 
-        void OnEnemyDown(MechHealth _)
+        void OnEnemyDown(MechHealth dead)
         {
+            if (economy != null && dead != null)
+            {
+                EnemyMechController enemy = dead.GetComponent<EnemyMechController>();
+                if (enemy != null)
+                    economy.GrantKill(enemy.Archetype, effect.SalvageDrop);
+                economy.NotifyKill();
+            }
+
             alive--;
             if (alive <= 0)
                 RequestFinish();
@@ -298,8 +334,12 @@ namespace CinderConcern.Phase2
 
         void ResolveHazard()
         {
-            if (health != null && health.Alive)
-                health.ApplyDamage(Phase2Tuning.HazardDamage);
+            float told = Phase2Tuning.HazardTellSeconds;
+            if (health != null && health.Alive && HazardTell.DamageAllowed(told, told))
+            {
+                float scale = economy != null ? economy.HazardScale : 1f;
+                health.ApplyDamage(Phase2Tuning.HazardDamage * scale);
+            }
             if (health == null || !health.Alive)
                 return;
 
@@ -364,15 +404,31 @@ namespace CinderConcern.Phase2
             yield return Fade(1f);
             ClearEncounter();
             nodesCleared++;
-            if (current != null && current.NodeType == NodeType.SectorEnd)
-                OpenJump();
-            else
-                OpenOffer(map != null ? map.Next(current) : new NodeData[0]);
-            if (view == View.Choose && (offers == null || offers.Length == 0))
+            if (economy != null && current != null)
+                economy.GrantClear(current, effect.SalvageDrop);
+
+            bool jump = current != null && current.NodeType == NodeType.SectorEnd;
+            NodeData[] next = jump || map == null ? new NodeData[0] : map.Next(current);
+            if (!jump && (next == null || next.Length == 0))
             {
                 Debug.LogError("Phase 2: the cleared node has no next choice.");
-                OpenJump();
+                jump = true;
             }
+
+            bool choice = economy != null && current != null && current.PassiveChoice;
+            if (choice)
+                economy.BeginChoice(sector, Hardpoints());
+            if (choice && economy.HasChoice)
+            {
+                afterJump = jump;
+                afterOffer = next ?? new NodeData[0];
+                menuIndex = 0;
+                view = View.PassiveChoice;
+            }
+            else if (jump)
+                OpenJump();
+            else
+                OpenOffer(next);
 
             PushFeel();
             WriteSave();
@@ -395,6 +451,97 @@ namespace CinderConcern.Phase2
             menuIndex = 0;
             awaitingJump = true;
             view = View.SectorJump;
+        }
+
+        void ResumeEconomy(RunSaveData data)
+        {
+            if (data == null || economy == null || data.EconomyView == 0)
+                return;
+
+            afterJump = data.AwaitingJump == 1;
+            afterOffer = offers ?? new NodeData[0];
+            menuIndex = 0;
+            view = data.EconomyView == 2 ? View.RareReplace : View.PassiveChoice;
+        }
+
+        void ConfirmPassive()
+        {
+            if (economy == null)
+                return;
+
+            AcceptResult result = economy.AcceptChoice(menuIndex, Hardpoints());
+            if (result.Kind == AcceptKind.NeedsReplace)
+            {
+                menuIndex = 0;
+                view = View.RareReplace;
+                WriteSave();
+                return;
+            }
+
+            FinishEconomy();
+        }
+
+        void ConfirmReplace()
+        {
+            if (economy == null)
+                return;
+
+            int slots = economy.Loadout.RareCount;
+            if (menuIndex == slots)
+                economy.DeclinePending();
+            else
+                economy.ReplacePending(menuIndex);
+            FinishEconomy();
+        }
+
+        void FinishEconomy()
+        {
+            if (afterJump)
+                OpenJump();
+            else
+                OpenOffer(afterOffer);
+            PushFeel();
+            WriteSave();
+        }
+
+        int Hardpoints()
+        {
+            if (mech == null || mech.Chassis == null)
+                return 0;
+            return mech.Chassis.HardpointCount;
+        }
+
+        string PassiveLabel(int index)
+        {
+            if (economy == null)
+                return "Find";
+            PassiveDef def = PassiveCatalog.Get(economy.ChoiceAt(index));
+            if (def.Id == PassiveId.None)
+                return "Find";
+            return def.Name + "   " + def.Rarity;
+        }
+
+        string PassiveDetail(int index)
+        {
+            if (economy == null)
+                return string.Empty;
+            PassiveDef def = PassiveCatalog.Get(economy.ChoiceAt(index));
+            if (def.Id == PassiveId.None)
+                return string.Empty;
+            if (def.Shape == PassiveShape.Rare && !string.IsNullOrEmpty(def.Weapon))
+                return def.Blurb + "   " + def.Weapon;
+            return def.Blurb;
+        }
+
+        string ReplaceLabel(int index)
+        {
+            if (economy == null)
+                return "Decline";
+            int slots = economy.Loadout.RareCount;
+            if (index == slots)
+                return "Decline   +" + EconomyTuning.RareDeclineSalvage + " salvage";
+            PassiveDef def = PassiveCatalog.Get(economy.Loadout.RareAt(index));
+            return def.Id == PassiveId.None ? "Empty hardpoint" : "Replace " + def.Name;
         }
 
         void PushFeel()
@@ -433,6 +580,16 @@ namespace CinderConcern.Phase2
                 ChassisId = mech != null && mech.Chassis != null ? mech.Chassis.ChassisID : "Driftwork",
                 RoomSalt = roomSalt,
             };
+            bool economyOpen = view == View.PassiveChoice || view == View.RareReplace;
+            if (economyOpen)
+            {
+                data.AwaitingJump = afterJump ? 1 : 0;
+                data.OfferedNodeIds = IdsOf(afterOffer);
+                data.EconomyView = view == View.RareReplace ? 2 : 1;
+            }
+
+            if (economy != null)
+                economy.CopyTo(data, mech);
             RunSave.Write(data);
         }
 
@@ -584,6 +741,12 @@ namespace CinderConcern.Phase2
                 case View.HazardDone:
                     RequestFinish();
                     break;
+                case View.PassiveChoice:
+                    ConfirmPassive();
+                    break;
+                case View.RareReplace:
+                    ConfirmReplace();
+                    break;
                 case View.SectorJump:
                     StartCoroutine(DoJump());
                     break;
@@ -606,6 +769,10 @@ namespace CinderConcern.Phase2
                 case View.SectorJump:
                 case View.Failed:
                     return 1;
+                case View.PassiveChoice:
+                    return economy != null ? economy.ChoiceCount : 0;
+                case View.RareReplace:
+                    return economy != null ? economy.Loadout.RareCount + 1 : 1;
                 default:
                     return 0;
             }
@@ -702,11 +869,15 @@ namespace CinderConcern.Phase2
             if (view != View.Combat || current == null)
                 return;
 
+            string drive = string.Empty;
+            if (mech != null && mech.Chassis != null)
+                drive = "   " + OverdriveIdentity.Label(mech.Chassis.WeightClass, mech.OverdriveActive);
             string text = "S" + sector
                 + "   " + current.DisplayName
                 + "   " + Mathf.Max(0, alive) + " left"
                 + "   " + AlertLine()
-                + "   enemy x" + SectorRules.StatMultiplier(sector).ToString("0.00");
+                + "   enemy x" + SectorRules.StatMultiplier(sector).ToString("0.00")
+                + drive;
             GUI.Label(new Rect(16f, Screen.height - 156f, 860f, 22f), text);
         }
 
@@ -761,23 +932,27 @@ namespace CinderConcern.Phase2
             GUI.Label(new Rect(x, y, width, 20f), "SECTOR MODIFIERS");
             y += 18f;
             if (modifiers.Count == 0)
-            {
                 GUI.Label(new Rect(x, y, width, 20f), "None");
-                return;
-            }
-
-            for (int i = 0; i < modifiers.Count; i++)
+            else
             {
-                SectorModifierData data = SectorModifierCatalog.Find(modifiers[i]);
-                string line = data != null ? data.DisplayName + "   " + data.EffectLine : modifiers[i].ToString();
-                GUI.color = data != null && data.Polarity == ModifierPolarity.Negative
-                    ? new Color(1f, 0.45f, 0.35f)
-                    : new Color(0.55f, 0.95f, 0.6f);
-                GUI.Label(new Rect(x, y, width, 20f), line);
-                y += 18f;
+                for (int i = 0; i < modifiers.Count; i++)
+                {
+                    SectorModifierData data = SectorModifierCatalog.Find(modifiers[i]);
+                    string line = data != null ? data.DisplayName + "   " + data.EffectLine : modifiers[i].ToString();
+                    GUI.color = data != null && data.Polarity == ModifierPolarity.Negative
+                        ? new Color(1f, 0.45f, 0.35f)
+                        : new Color(0.55f, 0.95f, 0.6f);
+                    GUI.Label(new Rect(x, y, width, 20f), line);
+                    y += 18f;
+                }
             }
 
             GUI.color = Color.white;
+            y += 22f;
+            int salvageCount = economy != null ? economy.Salvage : 0;
+            int requisition = economy != null ? economy.Requisition : 0;
+            GUI.Label(new Rect(x, y, width, 20f), "Salvage  " + salvageCount);
+            GUI.Label(new Rect(x, y + 18f, width, 20f), "Requisition  " + requisition);
         }
 
         string PanelTitle()
@@ -788,6 +963,10 @@ namespace CinderConcern.Phase2
                     return "Event";
                 case View.HazardDone:
                     return HazardName();
+                case View.PassiveChoice:
+                    return "Salvage find";
+                case View.RareReplace:
+                    return "Hardpoints full";
                 case View.SectorJump:
                     return "Sector " + sector + " clear";
                 case View.Failed:
@@ -808,9 +987,18 @@ namespace CinderConcern.Phase2
                 case View.SectorJump:
                     return "Modifiers clear on the jump. Enemy health and damage rise.";
                 case View.Failed:
-                    return "The save is cleared. A new run starts at sector 1.";
+                    return "Requisition +" + lastPayout + ". Salvage is not converted. A new run starts at sector 1.";
+                case View.PassiveChoice:
+                    return "Pick one. Duplicates resolve on their own.";
+                case View.RareReplace:
+                    return economy != null && economy.LastNote.Length > 0
+                        ? economy.LastNote
+                        : "Swap a hardpoint, or decline for salvage.";
                 default:
-                    return "Choose the next node.";
+                {
+                    string note = economy != null ? economy.LastNote : string.Empty;
+                    return note.Length > 0 ? note : "Choose the next node.";
+                }
             }
         }
 
@@ -832,6 +1020,10 @@ namespace CinderConcern.Phase2
                     return string.Empty;
                 case View.HazardDone:
                     return "Continue";
+                case View.PassiveChoice:
+                    return PassiveLabel(index);
+                case View.RareReplace:
+                    return ReplaceLabel(index);
                 case View.SectorJump:
                     return "Jump to sector " + (sector + 1);
                 default:
@@ -846,7 +1038,13 @@ namespace CinderConcern.Phase2
                 case View.Choose:
                     if (offers == null || index >= offers.Length || offers[index] == null)
                         return string.Empty;
-                    return Hint(offers[index].NodeType);
+                    return Hint(offers[index]);
+                case View.PassiveChoice:
+                    return PassiveDetail(index);
+                case View.RareReplace:
+                    return index == (economy != null ? economy.Loadout.RareCount : 0)
+                        ? "Keep the loadout. Take salvage."
+                        : "This hardpoint changes.";
                 case View.Event:
                     return string.Empty;
                 case View.SectorJump:
@@ -875,22 +1073,28 @@ namespace CinderConcern.Phase2
             return "Alert " + steps + "   +" + percent.ToString("0") + "% count   next step in " + remain;
         }
 
-        static string Hint(NodeType type)
+        static string Hint(NodeData node)
         {
-            switch (type)
+            if (node == null)
+                return string.Empty;
+
+            string mark = node.Marker == NodeMarker.Elite
+                ? "   ELITE"
+                : node.Marker == NodeMarker.Siege ? "   SIEGE" : string.Empty;
+            switch (node.NodeType)
             {
                 case NodeType.Combat:
-                    return "Combat";
+                    return "Combat" + mark;
                 case NodeType.Event:
-                    return "Event   a choice";
+                    return "Event   a choice" + mark;
                 case NodeType.Hazard:
-                    return "Hazard   telegraphed";
+                    return "Hazard   telegraphed" + mark;
                 case NodeType.FactionOutpost:
-                    return "Faction outpost   one offer";
+                    return "Faction outpost   one offer" + mark;
                 case NodeType.SectorEnd:
-                    return "Sector end   clear the gate";
+                    return "Sector end   clear the gate" + mark;
                 default:
-                    return type.ToString();
+                    return node.NodeType + mark;
             }
         }
 

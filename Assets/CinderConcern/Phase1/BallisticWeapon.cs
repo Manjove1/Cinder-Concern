@@ -22,7 +22,7 @@ namespace CinderConcern.Phase1
             if (!Heat.TrySpend(CombatTuning.BallisticHeat))
                 return;
 
-            cooldown = CombatTuning.BallisticInterval;
+            cooldown = Interval(CombatTuning.BallisticInterval);
             Fire();
         }
 
@@ -52,7 +52,7 @@ namespace CinderConcern.Phase1
             if (victim == null || !victim.Alive || victim == Owner)
                 return;
 
-            victim.ApplyDamage(CombatTuning.BallisticDamage);
+            victim.ApplyDamage(Damage(CombatTuning.BallisticDamage));
             HitFeedback.Impact(impact.point);
         }
     }

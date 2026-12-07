@@ -27,7 +27,7 @@ namespace CinderConcern.Phase1
             if (!Heat.TrySpend(CombatTuning.MissileHeat))
                 return;
 
-            cooldown = CombatTuning.MissileInterval;
+            cooldown = Interval(CombatTuning.MissileInterval);
             Launch(targeting.CurrentLockTarget);
         }
 
@@ -42,7 +42,7 @@ namespace CinderConcern.Phase1
             body.AddComponent<OwnedMaterial>();
 
             MissileProjectile missile = body.AddComponent<MissileProjectile>();
-            missile.Launch(Muzzle.forward, target);
+            missile.Launch(Muzzle.forward, target, Damage(CombatTuning.MissileDamage));
         }
     }
 
@@ -50,13 +50,16 @@ namespace CinderConcern.Phase1
     {
         MechHealth target;
         Vector3 velocity;
+        float damage = CombatTuning.MissileDamage;
         float life = CombatTuning.MissileLifetime;
 
-        public void Launch(Vector3 direction, MechHealth locked)
+        public void Launch(Vector3 direction, MechHealth locked, float hitDamage)
         {
             Vector3 dir = direction.sqrMagnitude > 0.0001f ? direction.normalized : Vector3.forward;
             velocity = dir * CombatTuning.MissileSpeed;
             target = locked;
+            if (hitDamage > 0f)
+                damage = hitDamage;
             transform.rotation = Quaternion.LookRotation(dir, Vector3.up);
         }
 
@@ -77,7 +80,7 @@ namespace CinderConcern.Phase1
                 MechHealth victim = hit.collider.GetComponentInParent<MechHealth>();
                 if (victim != null && victim.Alive)
                 {
-                    victim.ApplyDamage(CombatTuning.MissileDamage);
+                    victim.ApplyDamage(damage);
                     HitFeedback.Impact(hit.point);
                 }
 

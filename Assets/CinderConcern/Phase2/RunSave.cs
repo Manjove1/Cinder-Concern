@@ -19,6 +19,18 @@ namespace CinderConcern.Phase2
         public int Overheated;
         public string ChassisId;
         public int RoomSalt;
+        public int Salvage;
+        public int Ammo;
+        public int SecondWind;
+        public int EconomyView;
+        public int PendingRare;
+        public float OverdriveTime;
+        public float OverdriveCooldown;
+        public int[] StackIds;
+        public int[] StackCounts;
+        public int[] RareIds;
+        public int[] RareStacks;
+        public int[] ChoiceIds;
     }
 
     /// <summary>

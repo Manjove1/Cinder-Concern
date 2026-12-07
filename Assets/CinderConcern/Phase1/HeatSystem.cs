@@ -16,6 +16,14 @@ namespace CinderConcern.Phase1
         /// <summary>1 leaves the locked +8 / +15 costs alone. Heat Interference raises it.</summary>
         public float GenerationScale = 1f;
 
+        /// <summary>Added to the lock. Commons stack this. 0 keeps the lock at 100.</summary>
+        public float CapacityBonus;
+
+        public float CoolScale = 1f;
+        public float SpendScale = 1f;
+
+        public float Lock => CombatTuning.OverheatLock + (CapacityBonus > 0f ? CapacityBonus : 0f);
+
         bool spentThisFrame;
 
         public bool TrySpend(float amount)
@@ -23,10 +31,12 @@ namespace CinderConcern.Phase1
             if (Overheated || amount <= 0f)
                 return false;
 
-            float scale = GenerationScale > 0f ? GenerationScale : 1f;
-            Heat = Mathf.Min(CombatTuning.OverheatLock, Heat + amount * scale);
+            float generation = GenerationScale > 0f ? GenerationScale : 1f;
+            float spend = SpendScale > 0f ? SpendScale : 1f;
+            float lockAt = Lock;
+            Heat = Mathf.Min(lockAt, Heat + amount * generation * spend);
             spentThisFrame = true;
-            if (Heat >= CombatTuning.OverheatLock)
+            if (Heat >= lockAt)
                 Overheated = true;
             return true;
         }
@@ -34,7 +44,10 @@ namespace CinderConcern.Phase1
         public void Advance(float dt)
         {
             if (dt > 0f && !spentThisFrame)
-                Heat = Mathf.Max(0f, Heat - CombatTuning.IdleCoolPerSecond * dt);
+            {
+                float cool = CoolScale > 0f ? CoolScale : 1f;
+                Heat = Mathf.Max(0f, Heat - CombatTuning.IdleCoolPerSecond * cool * dt);
+            }
 
             if (Overheated && Heat <= CombatTuning.OverheatUnlock)
                 Overheated = false;
@@ -44,7 +57,7 @@ namespace CinderConcern.Phase1
 
         public void Load(float heat, bool overheated)
         {
-            Heat = Mathf.Clamp(heat, 0f, CombatTuning.OverheatLock);
+            Heat = Mathf.Clamp(heat, 0f, Lock);
             Overheated = overheated && Heat > CombatTuning.OverheatUnlock;
         }
 

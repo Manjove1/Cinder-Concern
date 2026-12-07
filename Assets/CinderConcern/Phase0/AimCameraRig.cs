@@ -26,6 +26,7 @@ namespace CinderConcern.Phase0
         Transform focus;
         float kickUntil;
         float kickStarted;
+        float kickAmount;
         Vector3 solvedPosition;
         float shakeAmp;
         bool hasSolved;
@@ -44,6 +45,13 @@ namespace CinderConcern.Phase0
 
         public void KickFov()
         {
+            KickFov(1f);
+        }
+
+        public void KickFov(float scale)
+        {
+            float used = scale > 0f ? scale : 1f;
+            kickAmount = fovKick * used;
             kickStarted = Time.time;
             kickUntil = Time.time + 0.18f;
         }
@@ -100,7 +108,7 @@ namespace CinderConcern.Phase0
                 if (Time.time < kickUntil)
                 {
                     float u = Mathf.Clamp01((Time.time - kickStarted) / 0.18f);
-                    kick = Mathf.Sin(u * Mathf.PI) * fovKick;
+                    kick = Mathf.Sin(u * Mathf.PI) * kickAmount;
                 }
                 camera.fieldOfView = baseFov + kick;
             }

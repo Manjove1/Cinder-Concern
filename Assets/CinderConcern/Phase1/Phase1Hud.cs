@@ -65,7 +65,8 @@ namespace CinderConcern.Phase1
             string heatText = "HEAT  0";
             if (heat != null)
             {
-                heatFill = heat.Heat / CombatTuning.OverheatLock;
+                float heatLock = heat.Lock > 0.01f ? heat.Lock : CombatTuning.OverheatLock;
+                heatFill = heat.Heat / heatLock;
                 heatText = heat.Overheated
                     ? "HEAT  " + heat.Heat.ToString("0") + "   VENTING"
                     : "HEAT  " + heat.Heat.ToString("0");

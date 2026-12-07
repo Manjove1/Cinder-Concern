@@ -256,8 +256,12 @@ namespace CinderConcern.Phase1
                 failures.Add("between the two radii the hold should latch, or the waypoint leg oscillates.");
             if (EnemySenses.AtLastKnown(false, EnemyState.Approach, betweenRadii, known, false))
                 failures.Add("between the two radii a fresh leg should still walk, not hold early.");
-            if (CombatTuning.EnemySearchArriveRadius
-                <= CombatTuning.EnemyMaxSpeed * CombatTuning.EnemyMaxSpeed / (2f * CombatTuning.EnemyAcceleration))
+            // Locals, not the consts directly: a constant comparison folds at compile time and
+            // makes the failure branch unreachable (CS0162), so the guard would never be a real check.
+            float arriveRadius = CombatTuning.EnemySearchArriveRadius;
+            float brakingDistance = CombatTuning.EnemyMaxSpeed * CombatTuning.EnemyMaxSpeed
+                / (2f * CombatTuning.EnemyAcceleration);
+            if (arriveRadius <= brakingDistance)
                 failures.Add("arrival radius is inside the braking distance, so the hold overshoots and re-arms the leg.");
 
             Vector3 unityLeft = Quaternion.Euler(0f, -35f, 0f) * Vector3.forward;

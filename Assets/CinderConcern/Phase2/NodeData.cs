@@ -12,6 +12,13 @@ namespace CinderConcern.Phase2
         SectorEnd,
     }
 
+    public enum NodeMarker
+    {
+        None,
+        Elite,
+        Siege,
+    }
+
     [Serializable]
     public struct NodeConnector
     {
@@ -26,6 +33,8 @@ namespace CinderConcern.Phase2
         public string NodeId;
         public string DisplayName;
         public NodeType NodeType;
+        public NodeMarker Marker;
+        public bool PassiveChoice;
         public string ArenaId;
         public EventData Event;
         public NodeConnector Entry;

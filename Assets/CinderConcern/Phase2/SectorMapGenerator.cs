@@ -148,6 +148,10 @@ namespace CinderConcern.Phase2
             Link(right, merge);
             Link(merge, end);
 
+            merge.Marker = NodeMarker.Elite;
+            merge.PassiveChoice = true;
+            end.Marker = NodeMarker.Siege;
+
             return new SectorMap
             {
                 Sector = sector,
